@@ -28,7 +28,7 @@ from typing import Any
 
 from jobbot.utilities import config
 
-KINDS = ("posting", "advert", "decision", "extraction", "email", "attachment")
+KINDS = ("posting", "advert", "decision", "extraction", "email", "attachment", "writing", "application")
 MANIFEST_NAME = "manifest.db"
 
 _SCHEMA = (

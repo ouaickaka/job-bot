@@ -61,6 +61,7 @@ ANSWERS: dict = _RAW["answers"]
 BASE_CV_PDF: Path = Path(_RAW["profile"]["cv_pdf"]).expanduser()
 LINKEDIN_URL = "https://" + _RAW["profile"]["linkedin"]
 STOP_FILE_NAME = "STOP"  # data/STOP: while it exists, nothing is submitted
+PROFILE_FIELDS: dict = _RAW["profile"]  # contact details and CV path for the apply step (see config.toml [profile])
 
 
 def bronze_dir() -> Path:
@@ -74,6 +75,16 @@ def warehouse_path() -> Path:
 
 def legacy_db_path() -> Path:
     return DATA_DIR / LEGACY_DB_NAME
+
+
+def applications_dir() -> Path:
+    """Apply step: one folder per job (run record, evidence, screenshots). Resolved at call time so tests can redirect it."""
+    return DATA_DIR / "applications"
+
+
+def stop_file() -> Path:
+    """The kill switch: while this file exists, the apply step submits nothing."""
+    return DATA_DIR / STOP_FILE_NAME
 
 
 class MissingSecret(JobBotError):

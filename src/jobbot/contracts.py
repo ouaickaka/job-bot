@@ -6,6 +6,7 @@ Plain dataclasses only: no sqlite rows, HTTP responses, parsed HTML or PDF objec
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 SHORTLIST = "shortlist"
 FILTERED = "filtered:"
@@ -243,3 +244,60 @@ class Reply:
     start_date: str | None = None
     attachments: list[str] = field(default_factory=list)
     spec_text: str | None = None
+
+
+# --- the apply step: one application form, read, answered and filled by a route adapter -------------------------
+
+FORM_KINDS = ("text", "textarea", "select", "radio", "checkbox", "file", "number", "date")
+ANSWER_SOURCES = ("bank", "jev", "writer", "cv", "default")
+RUN_STATUSES = ("filled", "needs_review", "submitted", "manual", "failed")
+
+
+@dataclass
+class FormQuestion:
+    """One field of an application form. `id` is unique within the form; `options` is empty for free fields."""
+
+    id: str
+    label: str
+    kind: str
+    options: list[str] = field(default_factory=list)
+    required: bool = False
+
+    def __post_init__(self) -> None:
+        if self.kind not in FORM_KINDS:
+            raise ValueError(f"unknown form kind {self.kind!r}; expected one of {', '.join(FORM_KINDS)}")
+
+
+@dataclass
+class Answer:
+    """A value for one question, with where it came from. `confidence` is 1.0 for bank, cv and default answers."""
+
+    question_id: str
+    value: str
+    source: str
+    confidence: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.source not in ANSWER_SOURCES:
+            raise ValueError(f"unknown answer source {self.source!r}; expected one of {', '.join(ANSWER_SOURCES)}")
+
+
+@dataclass
+class ApplicationRun:
+    """One attempt at one application. `status` says how far it got; `error` says why it stopped (never a secret)."""
+
+    job_key: tuple[str, str]
+    route: str
+    status: str
+    questions: list[FormQuestion] = field(default_factory=list)
+    answers: list[Answer] = field(default_factory=list)
+    unresolved: list[FormQuestion] = field(default_factory=list)
+    cv_path: str | None = None
+    screenshots: list[str] = field(default_factory=list)
+    evidence: dict[str, Any] | None = None
+    error: str | None = None
+    submit_located: bool | None = None  # set only by a route check: the adapter found the submit button
+
+    def __post_init__(self) -> None:
+        if self.status not in RUN_STATUSES:
+            raise ValueError(f"unknown run status {self.status!r}; expected one of {', '.join(RUN_STATUSES)}")
