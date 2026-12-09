@@ -20,6 +20,7 @@ EXPECTED_TOOLS = {
     "jobs_tailor_cv",
     "jobs_run",
     "jobs_record",
+    "jobs_report_problem",
 }
 READ_TOOLS = {"jobs_search", "jobs_get", "jobs_today", "jobs_applications", "jobs_insights"}
 
@@ -32,7 +33,7 @@ def run_scenario(scenario):
     anyio.run(main)
 
 
-def test_eight_tools_with_output_schemas_and_accurate_annotations(data_dir):
+def test_nine_tools_with_output_schemas_and_accurate_annotations(data_dir):
     tools = {t.name: t for t in anyio.run(mcp_server.mcp.list_tools)}
     assert set(tools) == EXPECTED_TOOLS
     for name, tool in tools.items():
@@ -253,7 +254,7 @@ def test_record_applied_then_outcome_are_idempotent(store, data_dir):
             assert result["recorded"] is True
         applied = payload(await session.call_tool("jobs_applications", {"status": "applied"}))
         assert [a["job_id"] for a in applied["applications"]] == ["reed:2"]
-        await session.call_tool("jobs_record", {"job_id": "reed:2", "action": "outcome", "value": "success"})
+        await session.call_tool("jobs_record", {"job_id": "reed:2", "action": "outcome", "value": "success", "confirm": True})
         outcomes = payload(await session.call_tool("jobs_applications", {"status": "success"}))
         assert [a["job_id"] for a in outcomes["applications"]] == ["reed:2"]
 

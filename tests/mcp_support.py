@@ -8,10 +8,13 @@ from __future__ import annotations
 import contextlib
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import anyio
 from mcp.client.session import ClientSession
 from mcp.shared.memory import create_client_server_memory_streams
+from mcp_types import RequestParams
+from pydantic import ConfigDict
 
 from jobbot.contracts import Assessment, Match, Pick, Posting, Reply, Screening
 from jobbot.resource_access import decision_access, document_access
@@ -46,6 +49,85 @@ async def connect(server):
                 session.negotiated = await session.initialize()
                 yield session
             group.cancel_scope.cancel()
+
+
+@contextlib.asynccontextmanager
+async def connect_modern(server, *, tasks: bool = True, elicitation: str | None = "accept", questions: list | None = None):
+    """An in-process client pinned to protocol 2026-07-28, the version that carries the tasks and skills extensions.
+
+    elicitation: 'accept' answers yes, 'decline' answers no, None means the client cannot elicit at all.
+    tasks: whether the client declares the tasks extension on its requests. Every question asked is appended to `questions`.
+    """
+    from mcp import Client
+    from mcp.client.extension import advertise
+    from mcp_types import ElicitResult
+
+    async def ask(context, params):
+        if questions is not None:
+            questions.append(params.message)
+        if elicitation == "decline":
+            return ElicitResult(action="decline")
+        return ElicitResult(action="accept", content={"confirm": True})
+
+    extensions = [advertise("io.modelcontextprotocol/tasks")] if tasks else []
+    client = Client(
+        server,
+        mode="2026-07-28",
+        elicitation_callback=ask if elicitation is not None else None,
+        extensions=extensions,
+    )
+    async with client:
+        yield client
+
+
+class _RawParams(RequestParams):
+    """Keeps every field the caller sends. The SDK's base params model would drop fields it does not declare."""
+
+    model_config = ConfigDict(extra="allow")
+
+
+async def raw(session, method: str, params: dict) -> dict:
+    """Send any JSON-RPC request and return the raw result object (for shapes the typed client does not model)."""
+    from mcp_types import Request
+    from pydantic import TypeAdapter
+
+    request = Request(method=method, params=_RawParams.model_validate(params))
+    return await session.send_request(request, TypeAdapter(dict[str, Any]))
+
+
+def fake_steps(monkeypatch, *, gates: dict | None = None, names=("discover", "screen"), delay: float = 0.0, fail: str | None = None):
+    """Replace the search and tracking steps with fakes. gates[name] is a threading.Event that holds that step until set.
+
+    Returns the list the fake steps append their names to, in the order they ran.
+    """
+    import threading
+    import time
+
+    from jobbot.clients import steps
+    from jobbot.contracts import JobBotError
+
+    calls: list[str] = []
+
+    def build(*_args, **_kwargs):
+        if fail:
+            raise JobBotError(fail)
+        planned = []
+        for name in names:
+
+            def run(name=name):
+                calls.append(name)
+                if gates and name in gates:
+                    gates[name].wait(10)
+                if delay:
+                    time.sleep(delay)
+
+            planned.append((name, run))
+        return planned
+
+    monkeypatch.setattr(steps, "search_steps", build)
+    monkeypatch.setattr(steps, "tracking_steps", build)
+    assert threading  # the gates are threading.Event objects supplied by the caller
+    return calls
 
 
 def seed(store: JobStore, data_dir: Path) -> None:

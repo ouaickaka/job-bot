@@ -62,6 +62,16 @@ def test_only_the_job_store_talks_to_sqlite():
     assert offenders == []
 
 
+def test_only_the_client_layer_talks_to_the_mcp_sdk():
+    """The MCP SDK is a host-facing detail: tasks, skills and elicitation live in clients/, never in managers or engines."""
+    offenders = [
+        f"{p.relative_to(SRC)}"
+        for p in SRC.rglob("*.py")
+        if _layer(p) != "clients" and {name.split(".")[0] for name in _imports(p)} & {"mcp", "mcp_types"}
+    ]
+    assert offenders == []
+
+
 def test_the_mailbox_is_only_touched_through_mailbox_access():
     offenders = [p.name for p in SRC.rglob("*.py") if "imaplib" in set(_imports(p)) and p.name != "mailbox_access.py"]
     assert offenders == []

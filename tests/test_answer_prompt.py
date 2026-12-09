@@ -13,7 +13,9 @@ BOOSTERS = re.compile(r"\b(IMPORTANT|MUST|CRITICAL|ALWAYS|NEVER|DO NOT|REQUIRED)
 
 
 def render(**overrides) -> str:
-    fields = dict(question="Describe a time you shipped an LLM agent.", evidence=EVIDENCE, advert=ADVERT, company="Acme", role="AI Engineer")
+    fields = dict(
+        question="Describe a time you shipped an LLM agent.", evidence=EVIDENCE, advert=ADVERT, company="Acme", role="AI Engineer"
+    )
     fields.update(overrides)
     return answer_prompt.render(**fields)
 
