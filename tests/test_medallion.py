@@ -454,7 +454,8 @@ def test_migrate_legacy_accepts_the_original_script_schema(tmp_path):
     )
     con.execute(
         "insert into jobs(source, ext_id, title, company, location, url, apply_type, score, status, first_seen, description)"
-        " values('linkedin','1','Senior AI Engineer','Acme','United Kingdom (Remote)','u','linkedin_easy_apply',90,'shortlist','2026-12-01','advert')"
+        " values('linkedin','1','Senior AI Engineer','Acme','United Kingdom (Remote)','u',"
+        "'linkedin_easy_apply',90,'shortlist','2026-12-01','advert')"
     )
     con.execute(
         "create table applications(source text, ext_id text, arm text, pool text, theta real, planned_on text, applied_on text,"
