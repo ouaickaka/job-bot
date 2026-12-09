@@ -56,6 +56,11 @@ with CONFIG_FILE.open("rb") as _fh:
 SEARCH: dict = _RAW["search"]
 COMPANY_SLUGS: list[str] = _RAW["companies"]["slugs"]
 STORAGE: dict = _RAW["storage"]
+APPLY: dict = _RAW["apply"]
+ANSWERS: dict = _RAW["answers"]
+BASE_CV_PDF: Path = Path(_RAW["profile"]["cv_pdf"]).expanduser()
+LINKEDIN_URL = "https://" + _RAW["profile"]["linkedin"]
+STOP_FILE_NAME = "STOP"  # data/STOP: while it exists, nothing is submitted
 
 
 def bronze_dir() -> Path:

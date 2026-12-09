@@ -37,7 +37,14 @@ exclude_title_words = [
 [storage]
 bronze_retention_days = 90
 
-# Personal details and the truthful answer bank. Used by the future apply step; kept here as the single source of truth.
+# The apply step (resource_access/application_access.py). Caps are per calendar day and count every submission, manual ones too.
+# delay_seconds: a random pause between two submissions, so the pace looks human.
+[apply]
+daily_total = 5
+linkedin_daily = 8
+delay_seconds = [30, 120]
+
+# Personal details and the truthful answer bank. Used by the apply step; kept here as the single source of truth.
 [profile]
 name = "Kaka Patel"
 email = "ouaickaka@icloud.com"

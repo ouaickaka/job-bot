@@ -12,9 +12,10 @@ from collections.abc import Iterable
 
 from jobbot.contracts import ArmRow, Pick, StoredJob, is_applied
 from jobbot.engines.filtering_engine import role_key
+from jobbot.utilities import config
 
-DAILY_TOTAL = 5
-LINKEDIN_CAP = 8
+DAILY_TOTAL = config.APPLY["daily_total"]
+LINKEDIN_CAP = config.APPLY["linkedin_daily"]
 PRIOR_B = 19  # Beta(1, 19): prior mean 5% positive-reply rate for cold applications
 JEV_LOCATION_FLOOR = 0.35
 RED_FLAG_CEILING = 0.7
