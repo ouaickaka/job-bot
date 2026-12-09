@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from jobbot.contracts import Answer, JobBotError
-from jobbot.resource_access.applications.shared import Form
+from jobbot.resource_access.applications.shared import Form, typeahead_choice
 
 
 @pytest.fixture(scope="module")
@@ -127,3 +127,77 @@ def test_a_field_that_disappears_after_the_read_is_an_error_not_a_guess(page, tm
     page.evaluate("() => document.querySelector('#first').remove()")
     with pytest.raises(JobBotError, match="no longer on the page"):
         form.fill([Answer("first", "Kaka", "bank", 1.0)], None)
+
+
+# --- typeahead: options appear only when something is typed (Ashby and LinkedIn location fields) -------------
+
+CITIES = ["Birmingham, West Midlands, United Kingdom", "Wolverhampton, England, United Kingdom", "London, United Kingdom"]
+
+
+@pytest.mark.parametrize(
+    ("texts", "typed", "expected"),
+    [
+        (["London, UK", "Wolverhampton, West Midlands", "West Midlands, UK"], "Wolverhampton", 1),  # Wolverhampton beats the region
+        (["West Midlands, UK", "Birmingham, UK"], "Wolverhampton", 0),  # no Wolverhampton: the region is next
+        (["Scotland", "United Kingdom"], "Wolverhampton", 1),  # the country is the last preference
+        (["Edinburgh", "Glasgow"], "Glasgow", 1),  # nothing preferred: the typed text decides
+        (["Edinburgh"], "Wolverhampton", None),  # nothing fits: no pick, so the question needs a person
+        ([], "Wolverhampton", None),
+    ],
+)
+def test_the_typeahead_choice_prefers_wolverhampton_then_the_region_then_the_country(texts, typed, expected):
+    assert typeahead_choice(texts, typed) == expected
+
+
+def _typeahead(page, cities: list[str], *, ignores_click: bool = False) -> str:
+    """A typeahead: options are listed only for what is typed, and clicking one fills the input (unless it ignores the click)."""
+    data = "|".join(cities).replace('"', "&quot;")
+    ignore = "true" if ignores_click else "false"
+    return (
+        f'<label for="place">Where are you located?<span>*</span></label>'
+        f'<div class="select__container"><input id="place" role="combobox" aria-autocomplete="list" type="text" required '
+        f'data-cities="{data}" data-ignores="{ignore}" autocomplete="off">'
+        f'<div class="select__menu" role="listbox"></div></div>'
+        "<script>(function () {"
+        "  var input = document.getElementById('place'); var menu = input.parentNode.querySelector('.select__menu');"
+        "  var cities = input.dataset.cities ? input.dataset.cities.split('|') : [];"
+        "  function show() {"
+        "    menu.innerHTML = '';"
+        "    var typed = input.value.trim().toLowerCase();"
+        "    cities.filter(function (c) { return typed && c.toLowerCase().indexOf(typed) === 0; }).forEach(function (c) {"
+        "      var o = document.createElement('div'); o.setAttribute('role', 'option'); o.textContent = c;"
+        "      o.addEventListener('click', function () { if (input.dataset.ignores !== 'true') input.value = c; menu.innerHTML = ''; });"
+        "      menu.appendChild(o);"
+        "    });"
+        "  }"
+        "  input.addEventListener('input', show);"
+        "  input.addEventListener('keydown', function (e) { if (e.key === 'Escape') menu.innerHTML = ''; });"
+        "})();</script>"
+    )
+
+
+def test_a_typeahead_is_typed_and_the_preferred_option_picked_and_checked(page):
+    form, questions = _read(page, _typeahead(page, CITIES))
+    assert questions["place"].kind == "select" and questions["place"].options == []  # nothing listed until something is typed
+
+    unfilled = form.fill([Answer("place", "Wolverhampton", "bank", 1.0)], None)
+
+    assert unfilled == []
+    assert page.locator("#place").input_value() == "Wolverhampton, England, United Kingdom"
+
+
+def test_a_typeahead_with_no_matching_option_is_left_for_a_person(page):
+    form, _ = _read(page, _typeahead(page, ["Birmingham, UK"]))
+
+    unfilled = form.fill([Answer("place", "Wolverhampton", "bank", 1.0)], None)
+
+    assert [question.id for question in unfilled] == ["place"]
+    assert page.locator("#place").input_value() == ""
+
+
+def test_a_typeahead_whose_pick_does_not_show_is_not_reported_as_filled(page):
+    form, _ = _read(page, _typeahead(page, CITIES, ignores_click=True))
+
+    unfilled = form.fill([Answer("place", "Wolverhampton", "bank", 1.0)], None)
+
+    assert [question.id for question in unfilled] == ["place"]

@@ -202,6 +202,15 @@ def _submit(adapter: Any, run: ApplicationRun, job: StoredJob, ctx: _Context, ap
     run.status = "submitted"
 
 
+def _set_aside(run: ApplicationRun, unfilled: list[FormQuestion]) -> None:
+    """Answers the form would not take (a typeahead with no matching option, say): they leave the answers and become blanks,
+    so the run is needs_review and its record says which fields a person must complete."""
+    gone = {question.id for question in unfilled}
+    run.answers = [answer for answer in run.answers if answer.question_id not in gone]
+    run.unresolved = [*run.unresolved, *unfilled]
+    run.not_filled = [question.label for question in unfilled]
+
+
 def _run_one(
     job: StoredJob,
     *,
@@ -233,13 +242,15 @@ def _run_one(
         cv = _cv_for(job)
         run.answers, run.unresolved = _answer(job, run.questions, ctx.decisions, cv)
         run.cv_path = str(cv) if cv else None
-        adapter.fill(run.answers, cv)
+        unfilled = list(adapter.fill(run.answers, cv) or [])
+        if unfilled:
+            _set_aside(run, unfilled)
         shot = application_access.screenshot_path(key, FORM_SCREENSHOT)
         adapter.screenshot(shot)
         run.screenshots = [str(shot)]
         if probe:
             run.submit_located = bool(adapter.submit_button_found())
-        run.status = application_engine.status_for(run.unresolved)
+        run.status = "needs_review" if run.not_filled else application_engine.status_for(run.unresolved)
         if expected is not None and application_engine.fingerprint(run) != expected:
             raise JobBotError("the answers changed since they were reviewed; run the dry run again and review them")
         if mode == SUBMIT and run.status == "filled":
@@ -337,6 +348,8 @@ def _check_row(route: str, job: StoredJob, run: ApplicationRun) -> RouteCheck:
         required = application_engine.blocking(run.unresolved)
         if required:
             problems.append(f"{len(required)} required question(s) without an answer")
+        if run.not_filled:
+            problems.append(f"{len(run.not_filled)} answer(s) did not go into the form")
         if not run.submit_located:
             problems.append("submit button not found")
     notes = problems or ["form opened, questions read, submit button found"]

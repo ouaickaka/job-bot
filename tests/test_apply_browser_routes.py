@@ -147,6 +147,7 @@ ATS_CASES = [
             "Phone": ("text", False),
             "Resume/CV": ("file", True),
             "Are you legally authorized to work in the UK?": ("select", True),
+            "Will you now or in the future require sponsorship?": ("select", True),
             "LinkedIn Profile": ("text", False),
             "Why do you want to work at Acme?": ("textarea", True),
             "Gender": ("select", False),
@@ -157,6 +158,7 @@ ATS_CASES = [
             "Email": EMAIL,
             "Phone": PHONE,
             "Are you legally authorized to work in the UK?": "Yes",
+            "Will you now or in the future require sponsorship?": "No",
             "LinkedIn Profile": "https://linkedin.com/in/kakapatel",
             "Why do you want to work at Acme?": "Agent workflows in a regulated business.",
             "Gender": "Decline To Self Identify",
@@ -167,6 +169,7 @@ ATS_CASES = [
             "Email": "#email",
             "Phone": "#phone",
             "Are you legally authorized to work in the UK?": "#question_1",
+            "Will you now or in the future require sponsorship?": "#question_4",
             "LinkedIn Profile": "#question_2",
             "Why do you want to work at Acme?": "#question_3",
             "Gender": "#gender",
@@ -175,6 +178,7 @@ ATS_CASES = [
         file_selector="#resume",
         options={
             "Are you legally authorized to work in the UK?": ["Yes", "No"],
+            "Will you now or in the future require sponsorship?": ["Yes", "No"],
             "Gender": ["Male", "Female", "Decline To Self Identify"],
         },
     ),
@@ -340,6 +344,24 @@ def test_route_reads_fills_and_leaves_the_submit_button_alone(case: Case, chromi
     finally:
         route.close()
     assert fresh_site.submits(case.name) == 0
+
+
+def test_greenhouse_react_select_options_are_read_by_opening_and_closing_the_menu(chromium, fresh_site: FormServer, cv: Path):
+    route = GreenhouseRoute(hosts=("127.0.0.1",))
+    route.submit = _never_submit
+    try:
+        route.open(_job("greenhouse", fresh_site.url("/greenhouse/acme/jobs/1"), ext_id="1"))
+        questions = {question.id: question for question in route.read_questions()}
+        assert questions["question_4"].kind == "select" and questions["question_4"].options == ["Yes", "No"]
+        assert route.page.locator(".select__menu").is_hidden()  # Escape closed the menu the read opened
+
+        route.fill([Answer("question_4", "No", "bank", 1.0)], cv)
+
+        assert route.page.locator("#question_4").input_value() == "No"
+        assert route.page.locator(".select__menu").is_hidden()
+    finally:
+        route.close()
+    assert fresh_site.submits("greenhouse") == 0
 
 
 def test_greenhouse_embedded_in_a_company_page_reads_the_frame_form(chromium, fresh_site: FormServer):

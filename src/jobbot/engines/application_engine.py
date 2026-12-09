@@ -428,6 +428,7 @@ def record(run: ApplicationRun, job: StoredJob, *, mode: str, at: str) -> dict[s
         "evidence": run.evidence,
         "error": run.error,
         "submit_located": run.submit_located,
+        "not_filled": list(run.not_filled),
         "fingerprint": fingerprint(run),
     }
 

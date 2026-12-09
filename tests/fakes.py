@@ -24,6 +24,7 @@ class FakeRoute:
         evidence: dict[str, Any] | None = None,
         apply_types: tuple[str, ...] = (),
         with_login: bool = False,
+        refuse: tuple[str, ...] = (),
     ) -> None:
         self.name = name
         self.host = host
@@ -32,6 +33,7 @@ class FakeRoute:
         self.fail_on = fail_on  # name of a method that raises RuntimeError when called
         self.evidence = evidence if evidence is not None else {"reference": "REF-1", "confirmation": "Thanks for applying"}
         self.apply_types = apply_types
+        self.refuse = tuple(refuse)  # question ids the form will not take: fill() hands them back
         self.calls: list[str] = []
         self.filled: list[Answer] | None = None
         self.cv_path: Path | None = None
@@ -56,10 +58,11 @@ class FakeRoute:
         self._note("read_questions")
         return list(self.questions)
 
-    def fill(self, answers: list[Answer], cv_path: Path | None) -> None:
+    def fill(self, answers: list[Answer], cv_path: Path | None) -> list[FormQuestion]:
         self._note("fill")
         self.filled = list(answers)
         self.cv_path = cv_path
+        return [question for question in self.questions if question.id in self.refuse]
 
     def screenshot(self, path: Path) -> None:
         self._note("screenshot")

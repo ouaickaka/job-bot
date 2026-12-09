@@ -365,3 +365,25 @@ def test_evidence_that_is_not_plain_json_is_still_recorded(store, monkeypatch, c
     assert run.status == "submitted"
     assert json.loads(config.applications_dir().joinpath("reed-95", "evidence.json").read_text())["when"] == "2026-05-10"
     assert json.loads(config.applications_dir().joinpath("reed-95", "run.json").read_text())["status"] == "submitted"
+
+
+def test_an_answer_the_form_would_not_take_makes_the_run_needs_review_and_nothing_is_sent(store, monkeypatch, cv, sleeps):
+    place = FormQuestion("place", "Where are you located?", "select", [], False)
+    fake = routes(monkeypatch, FakeRoute(questions=[*FORM, place], refuse=("place",)))[0]
+    add_job(store, "100")
+
+    (dry,) = run_dry(store, FakeModel(), ("reed", "100"))
+    assert dry.status == "needs_review" and dry.not_filled == ["Where are you located?"]
+    assert "place" not in [answer.question_id for answer in dry.answers]
+    assert [question.id for question in dry.unresolved] == ["place"]
+
+    (sent,) = run_submit(store, FakeModel(), sleeps, ("reed", "100"))
+    assert sent.status == "needs_review" and fake.submitted == 0
+
+
+def test_the_route_check_fails_a_form_that_would_not_take_an_answer(store, monkeypatch, cv):
+    place = FormQuestion("place", "Where are you located?", "select", [], False)
+    routes(monkeypatch, FakeRoute("alpha", host="a.example.test", questions=[*FORM, place], refuse=("place",)))
+    add_job(store, "101", host="a.example.test")
+    (row,) = apply_manager.check_routes(store=store, decisions=FakeModel(), clock=CLOCK)
+    assert row.result == "FAIL" and "1 answer(s) did not go into the form" in row.note

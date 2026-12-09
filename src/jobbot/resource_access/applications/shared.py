@@ -46,6 +46,11 @@ INSTALL_HINT = "Chromium is not installed for Playwright: run `uv run playwright
 # Runs in the browser, once per read. `root` is the form element (a Locator scope) or undefined (a page or frame).
 # It returns every visible field in document order; the index is the field's position in querySelectorAll, which is the
 # position Playwright's locator("input, select, textarea").nth() uses too.
+OPTION = '[role="option"]'
+OPTION_WAIT_MS = 1500  # a list that opens on a click, or on typing, is given this long to appear
+# Typeahead picks: a location typeahead holds the bank's place of work, so the preferred words are the ones it is most likely to show.
+TYPEAHEAD_PREFERENCES = ("Wolverhampton", "West Midlands", "United Kingdom")
+
 READ_FIELDS = r"""(root) => {
   const scope = root || document;
   const FIELD = 'input, select, textarea';
@@ -152,7 +157,8 @@ READ_FIELDS = r"""(root) => {
     else if (tag === 'select') filled = el.selectedIndex >= 0 && el.options[el.selectedIndex].value !== '';
     else filled = el.value.trim() !== '';
     out.push({
-      i, tag, type, role: el.getAttribute('role') || '', name: el.getAttribute('name') || '', id: el.id || '',
+      i, tag, type, role: el.getAttribute('role') || (el.getAttribute('aria-autocomplete') ? 'combobox' : ''),
+      name: el.getAttribute('name') || '', id: el.id || '',
       value: el.value || '', label: own, group, nearby: nearbyText, filled, sel: handleOf(el, tag, type, i),
       required: el.required || el.getAttribute('aria-required') === 'true' || requiredMarked(el, nearby)
         || /[*\u2731]/.test([own, group, nearbyText].join(' ')),
@@ -345,6 +351,7 @@ class Control:
     question: FormQuestion
     selectors: list[str]
     filled: bool = False
+    combobox: bool = False  # a typeahead or a react-select style widget: opened, then an option is clicked or picked by typing
 
 
 def group_controls(fields: list[dict[str, Any]]) -> list[Control]:
@@ -360,7 +367,14 @@ def group_controls(fields: list[dict[str, Any]]) -> list[Control]:
     controls = []
     for members in groups.values():
         question = _question(members, taken)
-        controls.append(Control(question, [member["sel"] for member in members], any(member["filled"] for member in members)))
+        controls.append(
+            Control(
+                question,
+                [member["sel"] for member in members],
+                any(member["filled"] for member in members),
+                combobox=members[0]["role"] == "combobox",
+            )
+        )
     return controls
 
 
@@ -395,17 +409,34 @@ def _truthy(value: str) -> bool:
     return _loose(value) in ("yes", "true", "on", "1", "agree", "i agree")
 
 
+def typeahead_choice(texts: list[str], typed: str, preferred: tuple[str, ...] = TYPEAHEAD_PREFERENCES) -> int | None:
+    """The position of the option to pick from a typeahead's list: the first one that holds a preferred word (in preference
+    order), else the first one that holds what was typed, else None. Pure, so the choice is tested without a browser."""
+    for word in preferred:
+        for position, text in enumerate(texts):
+            if word.lower() in text.lower():
+                return position
+    for position, text in enumerate(texts):
+        if typed and typed.lower() in text.lower():
+            return position
+    return None
+
+
 class Form:
-    """The fields of one form, or one step of it. read() finds them; fill() types into them by question id."""
+    """The fields of one form, or one step of it. read() finds them; fill() puts answers into them by question id."""
 
     def __init__(self) -> None:
         self.scope: Any = None
         self.controls: dict[str, Control] = {}
 
     def read(self, scope: Any) -> list[FormQuestion]:
-        """The questions in `scope` (a page, a frame or a form element), in document order."""
+        """The questions in `scope` (a page, a frame or a form element), in document order. A combobox's options are read by
+        opening it; a typeahead lists none until something is typed, so its question has no options and is filled by typing."""
         self.scope = scope
         self.controls = {control.question.id: control for control in group_controls(scope.evaluate(READ_FIELDS))}
+        for control in self.controls.values():
+            if control.combobox and control.question.kind == "select":
+                control.question.options = self._read_options(control)
         return [control.question for control in self.controls.values()]
 
     def fill(self, answers: list[Answer], cv_path: Path | None) -> list[FormQuestion]:
@@ -440,6 +471,8 @@ class Form:
             field.set_input_files(str(cv_path))
         elif question.kind in ("text", "textarea", "number", "date"):
             self._field(control).fill(value)
+        elif question.kind == "select" and control.combobox:
+            return self._fill_combobox(control, value)
         elif question.kind == "select":
             if not question.options:
                 raise JobBotError(f"{question.label[:80]!r}: this drop-down has no options the route can pick from")
@@ -452,6 +485,66 @@ class Form:
                 return False
             self._field(control).check()
         return True
+
+    # --- comboboxes: react-select style (options read by opening) and typeahead (options found by typing) ---
+
+    def _visible_options(self) -> list[Locator]:
+        found = self.scope.locator(OPTION)
+        return [found.nth(position) for position in range(found.count()) if found.nth(position).is_visible()]
+
+    def _wait_for_options(self) -> list[Locator]:
+        """The visible options, waiting briefly for a list that is still opening. Empty when none appear."""
+        with contextlib.suppress(PlaywrightTimeout):
+            self.scope.locator(OPTION).first.wait_for(state="visible", timeout=OPTION_WAIT_MS)
+        return self._visible_options()
+
+    def _read_options(self, control: Control) -> list[str]:
+        """Open the widget, read its option list, and close it with Escape. Escape only when a list opened: on a page with a
+        modal, Escape with nothing open would close the modal."""
+        field = self._field(control)
+        field.click()
+        texts: list[str] = []
+        options = self._wait_for_options()
+        for option in options:
+            text = clean_label(option.inner_text())
+            if text and text not in texts:
+                texts.append(text)
+        if options:
+            field.press("Escape")
+        return texts
+
+    def _shows(self, field: Locator, text: str) -> bool:
+        """Whether the widget now shows `text`: its input value, or the visible text of its container."""
+        shown = field.evaluate(
+            'element => { const box = element.closest(\'[class*="select" i], [class*="combobox" i], [class*="container" i]\')'
+            " || element.parentElement; return (element.value || '') + ' ' + (box ? box.innerText : ''); }"
+        )
+        return _loose(text) in _loose(shown)
+
+    def _fill_combobox(self, control: Control, value: str) -> bool:
+        """Put one option into a combobox. With known options, click the one that matches. Without (a typeahead), type the
+        value, wait for the list, pick the best option, and check that the widget shows it. False when that cannot be done."""
+        question = control.question
+        field = self._field(control)
+        field.click()
+        if question.options:
+            for option in self._visible_options():
+                text = clean_label(option.inner_text())
+                if _loose(text) == _loose(value):
+                    option.click()
+                    return self._shows(field, text)
+            return False
+        field.fill("")
+        field.press_sequentially(value, delay=30)
+        options = self._wait_for_options()
+        texts = [clean_label(option.inner_text()) for option in options]
+        position = typeahead_choice(texts, value)
+        if position is None:
+            field.press("Escape")
+            field.fill("")  # the typed text is not an answer: take it back out of the field
+            return False
+        options[position].click()
+        return self._shows(field, texts[position])
 
 
 # --- the route base class --------------------------------------------------------------------------

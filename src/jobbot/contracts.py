@@ -297,6 +297,7 @@ class ApplicationRun:
     evidence: dict[str, Any] | None = None
     error: str | None = None
     submit_located: bool | None = None  # set only by a route check: the adapter found the submit button
+    not_filled: list[str] = field(default_factory=list)  # labels of answers the form would not take; the run needs a person
 
     def __post_init__(self) -> None:
         if self.status not in RUN_STATUSES:

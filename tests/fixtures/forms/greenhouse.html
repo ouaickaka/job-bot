@@ -42,6 +42,13 @@
       <textarea id="question_3" name="job_application[answers_attributes][2][text_value]" required></textarea>
     </div>
     <div class="field">
+      <label for="question_4">Will you now or in the future require sponsorship?<span class="asterisk">*</span></label>
+      <div class="select__container">
+        <input id="question_4" class="select__input" role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off" type="text" required>
+        <div class="select__menu" role="listbox" hidden></div>
+      </div>
+    </div>
+    <div class="field">
       <label for="gender">Gender</label>
       <select id="gender" name="job_application[gender]">
         <option value="">Select...</option>
@@ -53,5 +60,29 @@
     <input type="submit" value="Submit application">
   </form>
 </div>
+<script>
+(function () {
+  // A react-select style widget: a combobox whose options are rendered only while its menu is open.
+  var input = document.getElementById('question_4');
+  var menu = input.parentNode.querySelector('.select__menu');
+  var options = ['Yes', 'No'];
+  function close() { menu.innerHTML = ''; menu.hidden = true; input.setAttribute('aria-expanded', 'false'); }
+  function open() {
+    menu.innerHTML = '';
+    options.forEach(function (text, i) {
+      var option = document.createElement('div');
+      option.setAttribute('role', 'option');
+      option.id = 'react-select-question_4-option-' + i;
+      option.textContent = text;
+      option.addEventListener('click', function () { input.value = text; close(); });
+      menu.appendChild(option);
+    });
+    menu.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+  }
+  input.addEventListener('click', open);
+  input.addEventListener('keydown', function (event) { if (event.key === 'Escape') close(); });
+})();
+</script>
 </body>
 </html>
