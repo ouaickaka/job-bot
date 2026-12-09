@@ -13,7 +13,7 @@ Managers        managers/search_manager.py  ·  tracking_manager.py  ·  query_m
 Engines         engines/filtering · screening · matching · selection · reply · search · disclosure · answer_prompt
    │  pure: no I/O
 ResourceAccess  resource_access/postings_access (+ postings/*) · advert · decision · mailbox · attachment
-                · document · report · raw_store (bronze) · identity + job_store (silver, gold) · application (placeholder)
+                · document · report · problem · raw_store (bronze) · identity + job_store (silver, gold) · application (placeholder)
    │
 Utilities       utilities/config · http (incl. the network policy) · logging    (usable by every layer)
 Contracts       contracts.py                              (plain dataclasses between layers)
@@ -55,7 +55,8 @@ managers may read bronze but never write it.
 | Search filters, ordering, paging, input rules | `engines/search_engine.py` | one file |
 | What may leave the server (redaction, untrusted text, bounds) | `engines/disclosure_engine.py` | one file |
 | Spend estimate before a search (unscreened jobs x planning cost) | `managers/search_manager.estimate_search_spend` | one function |
-| Problem log format and location | `managers/ops_manager.record_problem` | one function |
+| Problem log format, redaction and caps | `engines/disclosure_engine.problem_entry` | one function |
+| Problem log location and file handling | `resource_access/problem_access.py` (`data/problems.jsonl`) | one file |
 | Order of pipeline steps; progress and cancel between steps | `clients/steps.py` | one file |
 | MCP tool names, schemas, descriptions, prompts, resources | `clients/mcp_server.py` | one file |
 | Which runs spend and need confirmation; the confirmation question | `clients/mcp_server.py` (`_confirm_run`, `_confirm_record`) | one file |
@@ -222,7 +223,7 @@ Both are bound through the SDK's `Extension` API (`MethodBinding` for the method
 | Gold | `warehouse.db`: `screenings`, `matches`, `applications`, `arm_stats` | reports under `data/*.md` are views of these |
 | Legacy | `data/jobs.db` | read once by `migrate-legacy`; never written |
 | Run state | memory (`mcp_runs`) | one hour per task; a restart clears it; one run at a time |
-| Problem log | `data/problems.jsonl` | append-only, redacted and capped; written by `ops_manager.record_problem` |
+| Problem log | `data/problems.jsonl` | append-only, redacted and capped; the engine shapes each entry and `problem_access` appends it |
 
 The warehouse schema is created idempotently on connect (`CREATE ... IF NOT EXISTS`). The code drops nothing.
 

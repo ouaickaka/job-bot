@@ -104,6 +104,21 @@ def test_managers_read_bronze_but_never_write_it():
             assert _used_attributes(path, "raw_store") <= readable, path.name
 
 
+# Managers sequence use cases; every write to disk goes through a resource-access module (bronze, warehouse, reports, CVs, logs).
+FILE_WRITES = {"open", "write_text", "write_bytes", "mkdir", "unlink", "rename", "touch"}
+
+
+def test_managers_never_write_files_directly():
+    offenders = []
+    for path in SRC.rglob("*.py"):
+        if _layer(path) != "managers":
+            continue
+        for node in ast.walk(ast.parse(path.read_text(), filename=str(path))):
+            if isinstance(node, ast.Attribute) and node.attr in FILE_WRITES:
+                offenders.append(f"{path.name}:{node.lineno} .{node.attr}")
+    assert offenders == []
+
+
 def test_engines_and_clients_never_touch_storage_directly():
     for path in SRC.rglob("*.py"):
         if _layer(path) in ("engines", "clients"):

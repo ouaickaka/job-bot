@@ -7,11 +7,15 @@ from __future__ import annotations
 
 import html
 import re
+from datetime import datetime
 from typing import Any
 
+from jobbot.contracts import JobBotError
 from jobbot.utilities import config
 
 REDACTED = "[redacted]"
+PROBLEM_SUMMARY_CHARS = 200
+PROBLEM_DETAILS_CHARS = 2000
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 PHONE = re.compile(r"(?:\+44[\s(]*0?|\b0)7\d{3}[\s-]?\d{3}[\s-]?\d{3}\b|\+44[\s(]*\d{2,4}\)?[\s-]?\d{3}[\s-]?\d{3,4}\b")
 SCRIPT_OR_STYLE = re.compile(r"(?is)<(script|style)\b.*?</\1>")
@@ -52,3 +56,15 @@ def scrub(value: Any) -> Any:
     if isinstance(value, dict):
         return {key: scrub(item) for key, item in value.items()}
     return value
+
+
+def problem_entry(summary: str | None, details: str | None, at: datetime) -> dict[str, str]:
+    """One problem-log line: contacts redacted, sizes capped. Raises JobBotError when the summary is empty."""
+    text = (summary or "").strip()
+    if not text:
+        raise JobBotError("summary is empty; say what went wrong in one sentence, for example 'reed returned 429 twice'")
+    return {
+        "at": at.isoformat(timespec="seconds"),
+        "summary": redact(text)[:PROBLEM_SUMMARY_CHARS],
+        "details": redact((details or "").strip())[:PROBLEM_DETAILS_CHARS],
+    }
