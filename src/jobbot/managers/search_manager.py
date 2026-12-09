@@ -18,6 +18,8 @@ from jobbot.utilities import config, http
 
 log = logging.getLogger(__name__)
 FACT_CHECK_COST = 0.00002  # USD per fact-check call: the planning estimate the project has always used
+JEV_COST_PER_JOB = FACT_CHECK_COST  # USD per screened job at the same planning figure (screening is one Jev call per job)
+SCREEN_LIMIT = 400  # the default of screen(); a search screens at most this many jobs
 CV_PAGE_LIMIT = 2
 
 
@@ -28,6 +30,20 @@ def source_names() -> list[str]:
 
 def _store(store: job_store.JobStore | None) -> job_store.JobStore:
     return store if store is not None else job_store.JobStore()
+
+
+def estimate_search_spend(*, store: job_store.JobStore | None = None) -> dict[str, float | int]:
+    """What a search would spend on Jev screening before it runs: unscreened shortlisted jobs x the per-job planning cost.
+
+    Discovery can add new jobs during the run, so this is a floor for the number of calls, not a ceiling.
+    """
+    count = len(_store(store).unscreened_shortlist(SCREEN_LIMIT))
+    return {
+        "unscreened_jobs": count,
+        "screen_limit": SCREEN_LIMIT,
+        "per_job_usd": JEV_COST_PER_JOB,
+        "estimated_usd": round(count * JEV_COST_PER_JOB, 5),
+    }
 
 
 def discover(

@@ -25,6 +25,7 @@ class RunReport:
     started_at: str
     timings: dict[str, float] = field(default_factory=dict)
     failures: dict[str, str] = field(default_factory=dict)
+    cancelled: bool = False
 
     @property
     def ok(self) -> bool:
@@ -35,14 +36,28 @@ class RunReport:
             "task": self.name,
             "started_at": self.started_at,
             "ok": self.ok,
+            "cancelled": self.cancelled,
             "timings_s": {k: round(v, 2) for k, v in self.timings.items()},
             "failures": self.failures,
         }
 
 
-def run_steps(name: str, steps: list[Step]) -> RunReport:
+def run_steps(
+    name: str,
+    steps: list[Step],
+    *,
+    on_step: Callable[[int, int, str], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+) -> RunReport:
+    """Run the steps in order. on_step(index, total, step_name) is called before each step, for progress. should_stop is
+    checked between steps, so a cancel takes effect after the step in progress finishes."""
     report = RunReport(name=name, started_at=datetime.now(UTC).isoformat(timespec="seconds"))
-    for step_name, step in steps:
+    for index, (step_name, step) in enumerate(steps, 1):
+        if should_stop is not None and should_stop():
+            report.cancelled = True
+            break
+        if on_step is not None:
+            on_step(index, len(steps), step_name)
         try:
             with timed(step_name, report.timings):
                 step()
