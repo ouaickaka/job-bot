@@ -1,0 +1,397 @@
+"""Manager: the apply use cases. dry_run fills an application form and saves a screenshot. submit does the same and then sends
+the application, but only when every gate passes. check_routes proves each route can open a form. login runs a route's
+login step.
+
+Sequencing lives here. Browsers live behind route adapters (resource_access/application_access.py), answers and gates in
+engines/application_engine.py, model calls in decision_access. Nothing here writes a file: application_access writes the
+per-job files and the bronze record.
+
+The gates, in the order they run before a submit click (engines/application_engine.refusal): the kill switch (data/STOP),
+no earlier application for the job, no unfinished submit, the daily cap (config [apply] daily_total) and the LinkedIn cap
+(linkedin_daily). The answers are checked again against the reviewed fingerprint when the caller passes one (the MCP tool
+does), so what the user approved is what is sent.
+"""
+
+from __future__ import annotations
+
+import logging
+import random
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from jobbot.contracts import Answer, ApplicationRun, FormQuestion, JobBotError, StoredJob, is_applied
+from jobbot.engines import application_engine, selection_engine
+from jobbot.resource_access import application_access, decision_access, job_store
+from jobbot.utilities import config
+
+log = logging.getLogger(__name__)
+DRY_RUN = "dry_run"
+SUBMIT = "submit"
+FORM_SCREENSHOT = "form.png"
+DIRECT_POOL = "direct"  # the pool an application gets when it was not one of today's picks
+
+Clock = Callable[[], datetime]
+
+
+@dataclass(frozen=True)
+class RouteCheck:
+    """One row of `jobbot apply --check-routes`."""
+
+    route: str
+    job_id: str
+    questions: int
+    answered: int
+    unresolved: int
+    screenshot: str
+    result: str  # PASS or FAIL
+    note: str
+
+
+@dataclass
+class _Context:
+    db: job_store.JobStore
+    decisions: Any
+    clock: Clock
+    today: str
+
+
+def _store(store: job_store.JobStore | None) -> job_store.JobStore:
+    return store if store is not None else job_store.JobStore()
+
+
+def _bank() -> dict[str, Any]:
+    return {"profile": config.PROFILE_FIELDS, "answers": config.ANSWERS}
+
+
+def _jitter() -> float:
+    low, high = config.APPLY["delay_seconds"]
+    return random.uniform(low, high)
+
+
+def _route_name(job: StoredJob) -> str:
+    adapter = application_access.select_route(job.url, job.apply_type)
+    return adapter.name if adapter is not None else "manual"
+
+
+def _targets(db: job_store.JobStore, job_keys: list[tuple[str, str]] | None, today: str, route: str | None) -> list[StoredJob]:
+    """The named jobs, or today's picks when none are named. A route filter keeps only jobs that route can apply to."""
+    if job_keys is None:
+        if not db.plan_exists(today):
+            raise JobBotError(f"no plan for {today} yet: run `jobbot pick` first, or name a job with --job")
+        jobs = [pick.job for pick in db.planned_picks(today)]
+    else:
+        jobs = []
+        for key in job_keys:
+            job = db.find_job(key)
+            if job is None:
+                raise JobBotError(f"no job with id {key[0]}:{key[1]}; use jobs_search to find valid ids")
+            jobs.append(job)
+    if route is not None:
+        jobs = [job for job in jobs if _route_name(job) == route]
+    return jobs
+
+
+def _cv_for(job: StoredJob) -> Path | None:
+    """The job's tailored CV when one was made, else the base CV, else None (file questions then stay unresolved)."""
+    if job.tailored_cv and Path(job.tailored_cv).exists():
+        return Path(job.tailored_cv)
+    return config.BASE_CV_PDF if config.BASE_CV_PDF.exists() else None
+
+
+def _ask_jev(question: FormQuestion, job: StoredJob, decisions: Any) -> Answer | None:
+    """One Jev call that picks an option. A failed call leaves the question for a person; the run goes on."""
+    questions, state = application_engine.choice_request(question, job, config.EVIDENCE)
+    try:
+        answers, _cost = decisions.decide(questions, state)
+    except Exception as exc:
+        log.warning("jev choice failed for %r: %s", question.label[:60], str(exc)[:120])
+        return None
+    return application_engine.accept_choice(question, answers)
+
+
+def _ask_writer(question: FormQuestion, job: StoredJob, decisions: Any) -> Answer | None:
+    """The writer's answer, then a Jev fact-check of it. Either step failing leaves the question for a person."""
+    try:
+        text = decisions.write(application_engine.writer_prompt(question, job, config.EVIDENCE))
+        answer = application_engine.parse_answer(text)
+        if answer is None:
+            return None
+        questions, state = application_engine.fact_check_request(answer, config.EVIDENCE)
+        results, _cost = decisions.decide(questions, state)
+    except Exception as exc:
+        log.warning("writer failed for %r: %s", question.label[:60], str(exc)[:120])
+        return None
+    confidence = application_engine.accept_fact_check(results)
+    return Answer(question.id, answer, "writer", confidence) if confidence is not None else None
+
+
+def _answer(job: StoredJob, questions: list[FormQuestion], decisions: Any, cv: Path | None) -> tuple[list[Answer], list[FormQuestion]]:
+    """Every question's answer, in form order, and the questions that stay blank."""
+    answers, _unresolved, needs_jev, needs_writer = application_engine.resolve(
+        questions, job, config.EVIDENCE, _bank(), cv_path=str(cv) if cv else None
+    )
+    found = {answer.question_id: answer for answer in answers}
+    for question in needs_jev:
+        answer = _ask_jev(question, job, decisions)
+        if answer is not None:
+            found[question.id] = answer
+    for question in needs_writer:
+        answer = _ask_writer(question, job, decisions)
+        if answer is not None:
+            found[question.id] = answer
+    ordered = [found[question.id] for question in questions if question.id in found]
+    left = [question for question in questions if question.id not in found]
+    return ordered, left
+
+
+def _refusal(ctx: _Context, job: StoredJob, applied_today: list[StoredJob]) -> str | None:
+    return application_engine.refusal(
+        job,
+        applied_today=applied_today,
+        already_applied=ctx.db.job_is_applied(job.key) or is_applied(job.status),
+        in_progress=application_access.submission_in_progress(job.key),
+        stopped=application_access.kill_switch_engaged(),
+        daily_total=selection_engine.DAILY_TOTAL,
+        linkedin_daily=selection_engine.LINKEDIN_CAP,
+    )
+
+
+def _keep(ctx: _Context, run: ApplicationRun, job: StoredJob, mode: str) -> None:
+    """Every run is recorded: data/applications/<job>/run.json and the bronze layer."""
+    record = application_engine.record(run, job, mode=mode, at=ctx.clock().isoformat(timespec="seconds"))
+    application_access.write_run(run.job_key, record, source=run.route)
+
+
+def _close(adapter: Any) -> None:
+    try:
+        adapter.close()
+    except Exception as exc:  # closing is cleanup; a failure here must not hide the run's result
+        log.warning("closing route %s failed: %s", adapter.name, str(exc)[:120])
+
+
+def _submit(adapter: Any, run: ApplicationRun, job: StoredJob, ctx: _Context, applied_today: list[StoredJob]) -> None:
+    """The one place a submit click happens. The marker is written first and removed only once the result is recorded."""
+    key = job.key
+    application_access.write_submitting(key, {"at": ctx.clock().isoformat(timespec="seconds"), "route": adapter.name})
+    evidence = dict(adapter.submit())
+    path = application_access.write_evidence(key, evidence)
+    run.evidence = {**evidence, "file": str(path)}
+    ctx.db.record_submission(
+        key,
+        applied_on=ctx.today,
+        route=adapter.name,
+        evidence=str(path),
+        arm=selection_engine.arm_of(job),
+        pool=DIRECT_POOL,
+    )
+    application_access.clear_submitting(key)
+    applied_today.append(job)
+    run.status = "submitted"
+
+
+def _run_one(
+    job: StoredJob,
+    *,
+    mode: str,
+    ctx: _Context,
+    applied_today: list[StoredJob],
+    expected: str | None = None,
+    pace: Callable[[], None] | None = None,
+    probe: bool = False,
+) -> ApplicationRun:
+    """One job through one route. Always ends with a recorded run. Only mode SUBMIT can reach a submit click."""
+    key = job.key
+    adapter = application_access.select_route(job.url, job.apply_type)
+    if adapter is None:
+        run = ApplicationRun(key, "manual", "manual", error="no route for this advert: apply by hand")
+        _keep(ctx, run, job, mode)
+        return run
+
+    run = ApplicationRun(key, adapter.name, "failed")
+    try:
+        if mode == SUBMIT:
+            reason = _refusal(ctx, job, applied_today)
+            if reason:
+                raise JobBotError(reason)
+            if pace is not None:
+                pace()
+        adapter.open(job)
+        run.questions = list(adapter.read_questions())
+        cv = _cv_for(job)
+        run.answers, run.unresolved = _answer(job, run.questions, ctx.decisions, cv)
+        run.cv_path = str(cv) if cv else None
+        adapter.fill(run.answers, cv)
+        shot = application_access.screenshot_path(key, FORM_SCREENSHOT)
+        adapter.screenshot(shot)
+        run.screenshots = [str(shot)]
+        if probe:
+            run.submit_located = bool(adapter.submit_button_found())
+        run.status = application_engine.status_for(run.unresolved)
+        if expected is not None and application_engine.fingerprint(run) != expected:
+            raise JobBotError("the answers changed since they were reviewed; run the dry run again and review them")
+        if mode == SUBMIT and run.status == "filled":
+            reason = _refusal(ctx, job, applied_today)  # again: the kill switch may have been switched on while the form was open
+            if reason:
+                raise JobBotError(reason)
+            _submit(adapter, run, job, ctx, applied_today)
+    except JobBotError as exc:
+        run.status = "failed"
+        run.error = str(exc)
+    except Exception as exc:  # a route that breaks must not take the batch down with it
+        log.exception("apply %s:%s via %s failed", key[0], key[1], adapter.name)
+        run.status = "failed"
+        run.error = f"{type(exc).__name__}: {str(exc)[:300]}"
+    finally:
+        _close(adapter)
+    _keep(ctx, run, job, mode)
+    log.info("apply %s:%s via %s: %s", key[0], key[1], adapter.name, run.status)
+    return run
+
+
+def dry_run(
+    job_keys: list[tuple[str, str]] | None = None,
+    *,
+    route: str | None = None,
+    store: job_store.JobStore | None = None,
+    decisions=decision_access,
+    clock: Clock = datetime.now,
+) -> list[ApplicationRun]:
+    """Fill each application form and save a screenshot. Never submits. job_keys None means today's picks."""
+    db = _store(store)
+    ctx = _Context(db, decisions, clock, clock().date().isoformat())
+    jobs = _targets(db, job_keys, ctx.today, route)
+    return [_run_one(job, mode=DRY_RUN, ctx=ctx, applied_today=[]) for job in jobs]
+
+
+def submit(
+    job_keys: list[tuple[str, str]] | None = None,
+    *,
+    route: str | None = None,
+    expect: dict[tuple[str, str], str] | None = None,
+    store: job_store.JobStore | None = None,
+    decisions=decision_access,
+    clock: Clock = datetime.now,
+    sleep: Callable[[float], None] = time.sleep,
+    jitter: Callable[[], float] = _jitter,
+) -> list[ApplicationRun]:
+    """Fill and submit each application that passes the gates. `expect` maps a job key to the fingerprint the user reviewed:
+    a job whose answers now differ is not sent. Waits a random 30 to 120 seconds before each submission after the first."""
+    db = _store(store)
+    ctx = _Context(db, decisions, clock, clock().date().isoformat())
+    jobs = _targets(db, job_keys, ctx.today, route)
+    applied_today = db.applications_applied_on(ctx.today)
+    submitted = [0]
+
+    def pace() -> None:
+        if submitted[0]:
+            delay = jitter()
+            log.info("waiting %.0f s before the next application", delay)
+            sleep(delay)
+
+    runs = []
+    for job in jobs:
+        run = _run_one(
+            job,
+            mode=SUBMIT,
+            ctx=ctx,
+            applied_today=applied_today,
+            expected=(expect or {}).get(job.key),
+            pace=pace,
+        )
+        if run.status == "submitted":
+            submitted[0] += 1
+        runs.append(run)
+    return runs
+
+
+def _job_for_route(db: job_store.JobStore, name: str) -> StoredJob | None:
+    """A job this route can apply to: the screened shortlist first, then the rest of the shortlist."""
+    for job in [*db.screened_shortlist(), *db.shortlist()]:
+        if _route_name(job) == name:
+            return job
+    return None
+
+
+def _check_row(route: str, job: StoredJob, run: ApplicationRun) -> RouteCheck:
+    job_id = f"{job.source}:{job.ext_id}"
+    shot = run.screenshots[0] if run.screenshots else "-"
+    if run.error:
+        problems = [run.error]
+    else:
+        problems = []
+        if not run.questions:
+            problems.append("no questions read")
+        required = application_engine.blocking(run.unresolved)
+        if required:
+            problems.append(f"{len(required)} required question(s) without an answer")
+        if not run.submit_located:
+            problems.append("submit button not found")
+    notes = problems or ["form opened, questions read, submit button found"]
+    free_text = [question for question in run.unresolved if application_engine.is_free_text(question)]
+    if free_text and not problems:
+        notes.append(f"{len(free_text)} free-text question(s) pending")
+    return RouteCheck(
+        route=route,
+        job_id=job_id,
+        questions=len(run.questions),
+        answered=len(run.answers),
+        unresolved=len(run.unresolved),
+        screenshot=shot,
+        result="FAIL" if problems else "PASS",
+        note="; ".join(notes),
+    )
+
+
+def check_routes(
+    *,
+    store: job_store.JobStore | None = None,
+    decisions=decision_access,
+    clock: Clock = datetime.now,
+) -> list[RouteCheck]:
+    """One dry run per registered route, on one job of that route. PASS: the form opened, its questions were read, the
+    required ones are answered (free-text ones may still be pending) and the submit button was found. Never submits."""
+    db = _store(store)
+    ctx = _Context(db, decisions, clock, clock().date().isoformat())
+    rows = []
+    for adapter in application_access.routes():
+        job = _job_for_route(db, adapter.name)
+        if job is None:
+            rows.append(RouteCheck(adapter.name, "-", 0, 0, 0, "-", "FAIL", "no shortlisted job of this route in the warehouse"))
+            continue
+        run = _run_one(job, mode=DRY_RUN, ctx=ctx, applied_today=[], probe=True)
+        rows.append(_check_row(adapter.name, job, run))
+    return rows
+
+
+def login(route_name: str) -> None:
+    """Run a route's login step (for routes that keep a session). A route without one says so."""
+    adapter = application_access.route_named(route_name)
+    step = getattr(adapter, "login", None)
+    if not callable(step):
+        raise JobBotError(f"route {route_name!r} has no login step")
+    try:
+        step()
+    finally:
+        _close(adapter)
+
+
+def review_for(key: tuple[str, str]) -> dict[str, Any] | None:
+    """The latest recorded run for a job (what the user reviews before a submit), or None."""
+    return application_access.read_run(key)
+
+
+def check_submit_allowed(key: tuple[str, str], *, store: job_store.JobStore | None = None, clock: Clock = datetime.now) -> None:
+    """Raise JobBotError with the reason when this job may not be submitted now. Asked before the user is, so nobody is
+    asked to approve something the gates would refuse."""
+    db = _store(store)
+    job = db.find_job(key)
+    if job is None:
+        raise JobBotError(f"no job with id {key[0]}:{key[1]}; use jobs_search to find valid ids")
+    ctx = _Context(db, decision_access, clock, clock().date().isoformat())
+    reason = _refusal(ctx, job, db.applications_applied_on(ctx.today))
+    if reason:
+        raise JobBotError(reason)

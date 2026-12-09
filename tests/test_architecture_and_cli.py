@@ -108,6 +108,10 @@ def test_managers_read_bronze_but_never_write_it():
 FILE_WRITES = {"open", "write_text", "write_bytes", "mkdir", "unlink", "rename", "touch"}
 
 
+# A route adapter's open(job) is a method of the RouteAdapter protocol (application_access.py), not a file open.
+ROUTE_RECEIVERS = {"adapter", "route"}
+
+
 def test_managers_never_write_files_directly():
     offenders = []
     for path in SRC.rglob("*.py"):
@@ -115,7 +119,11 @@ def test_managers_never_write_files_directly():
             continue
         for node in ast.walk(ast.parse(path.read_text(), filename=str(path))):
             if isinstance(node, ast.Attribute) and node.attr in FILE_WRITES:
+                if node.attr == "open" and isinstance(node.value, ast.Name) and node.value.id in ROUTE_RECEIVERS:
+                    continue
                 offenders.append(f"{path.name}:{node.lineno} .{node.attr}")
+            if isinstance(node, ast.Name) and node.id == "open" and isinstance(node.ctx, ast.Load):
+                offenders.append(f"{path.name}:{node.lineno} open()")
     assert offenders == []
 
 
