@@ -1,0 +1,116 @@
+"""LinkedIn Easy Apply: www.linkedin.com/jobs/view/<id>, in its own browser profile (data/browser/linkedin/).
+
+The owner signs in once with `jobbot apply --login linkedin`. An apply run then opens the advert, presses 'Easy Apply' and
+walks the modal. Each step is read, and every answer whose question id is on that step is filled in. The walk moves on with
+'Next' or 'Review' and stops at the step with 'Submit application', which is only clicked by submit().
+
+Limit: the apply manager reads the questions once, on the first step. A question on a later step can be answered only when
+the run already has an answer for its id. A required one without an answer stops the run before the submit step, so nothing
+is sent. The manager would need a read-answer-fill loop to answer later steps from the engine (see docs/architecture.md).
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+from urllib.parse import ParseResult, urlparse
+
+from jobbot.contracts import Answer, FormQuestion, JobBotError
+from jobbot.resource_access.applications.shared import (
+    ACTION_TIMEOUT_MS,
+    SETTLE_MS,
+    FormRoute,
+    refuse_if_signed_out,
+    settle,
+    sign_in,
+    visible_control,
+)
+
+SIGN_IN_URL = "https://www.linkedin.com/login"
+SIGN_IN_MARKS = ("/login", "/authwall", "/checkpoint", "/uas/")
+JOB_PATH = re.compile(r"^/jobs/view/\d+")
+DIALOG = '[role="dialog"]'
+EASY_APPLY = ("Easy Apply.*",)
+NEXT_STEP = ("Next", "Continue( to next step)?", "Review( your application)?")
+DISMISS = ("Dismiss",)
+DISCARD = ("Discard",)
+MAX_STEPS = 8
+
+
+def _signed_in(url: str) -> bool:
+    return urlparse(url).path.startswith("/feed")
+
+
+class LinkedInRoute(FormRoute):
+    name = "linkedin"
+    hosts = ("linkedin.com",)
+    apply_types = ("linkedin_easy_apply",)
+    persistent = True
+    submit_names = ("Submit application",)
+
+    def accepts(self, parts: ParseResult) -> bool:
+        return JOB_PATH.match(parts.path) is not None
+
+    def navigate(self, url: str) -> None:
+        super().navigate(url)
+        refuse_if_signed_out(self.name, self.page.url, SIGN_IN_MARKS)
+        button = visible_control(self.page, EASY_APPLY, roles=("button", "link"))
+        if button is None:
+            raise JobBotError("linkedin: no Easy Apply button on this advert: apply by hand")
+        button.click()
+        self.scope().wait_for(state="visible", timeout=ACTION_TIMEOUT_MS)
+
+    def scope(self) -> Any:
+        return self.page.locator(DIALOG).last  # the Easy Apply modal is the last dialog opened
+
+    def fill(self, answers: list[Answer], cv_path: Path | None) -> None:
+        """Fill the first step, then walk the modal: each step's answers, then Next or Review, until Submit application shows.
+        Nothing here clicks the submit button."""
+        pending = list(answers)
+        self._fill_step(pending, cv_path)
+        previous = set(self.form.controls)
+        for step in range(1, MAX_STEPS + 1):
+            if self.submit_button() is not None:
+                return
+            move = visible_control(self.scope(), NEXT_STEP)
+            if move is None:
+                raise JobBotError(f"linkedin: Easy Apply stopped at step {step}: no Next, Review or Submit button; nothing was sent")
+            move.click()
+            settle(self.page)
+            questions = self.form.read(self.scope())
+            ids = {question.id for question in questions}
+            if ids and ids == previous:
+                raise JobBotError(f"linkedin: Easy Apply did not move past step {step}: a required answer is missing; nothing was sent")
+            self._fill_step(pending, cv_path)
+            blank = [question.label for question in questions if self._blank(question)]
+            if blank:
+                raise JobBotError(f"linkedin: step {step + 1} asks for {'; '.join(blank)[:200]}, with no answer; nothing was sent")
+            previous = ids
+        raise JobBotError(f"linkedin: Easy Apply has more than {MAX_STEPS} steps; nothing was sent")
+
+    def _fill_step(self, pending: list[Answer], cv_path: Path | None) -> None:
+        ready = [answer for answer in pending if answer.question_id in self.form.controls]
+        if not ready:
+            return
+        self.form.fill(ready, cv_path)
+        done = {answer.question_id for answer in ready}
+        pending[:] = [answer for answer in pending if answer.question_id not in done]
+
+    def _blank(self, question: FormQuestion) -> bool:
+        return question.required and not self.form.controls[question.id].filled
+
+    def leave(self) -> None:
+        """Dismiss the modal and discard the draft, so a dry run leaves nothing behind. Never presses submit."""
+        dismiss = visible_control(self.scope(), DISMISS)
+        if dismiss is None:
+            return
+        dismiss.click()
+        self.page.wait_for_timeout(SETTLE_MS)
+        discard = visible_control(self.page, DISCARD)
+        if discard is not None:
+            discard.click()
+
+    def login(self, *, start_url: str = SIGN_IN_URL, headless: bool = False) -> None:
+        """Open LinkedIn's sign-in page in a visible browser; return once the feed loads (the owner has signed in)."""
+        sign_in(self.name, start_url, _signed_in, headless=headless)
