@@ -230,7 +230,7 @@ def applications_of(store) -> list[dict]:
 
 def test_a_problem_is_appended_redacted_and_leaves_the_database_alone(store, data_dir):
     seed(store, data_dir)
-    database = data_dir / "jobs.db"
+    database = data_dir / "warehouse.db"
     digest = hashlib.sha256(database.read_bytes()).hexdigest()
 
     async def scenario(session):
