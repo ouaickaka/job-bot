@@ -78,8 +78,8 @@ Tools: `jobs_search`, `jobs_get`, `jobs_today`, `jobs_applications`, `jobs_insig
 `jobs_record`. Resources: `jobbot://reports/{name}`, `jobbot://cv/base`, `jobbot://cv/tailored/{job_id}`.
 Prompts: `daily_review`, `interview_prep`. Workflows: [docs/mcp-usage.md](docs/mcp-usage.md).
 
-The pinned SDK is `mcp` 2.3.0, which advertises protocol version 2026-07-28; the handshake negotiates the version with
-the host.
+The pinned SDK is `mcp` 2.3.0. Its server accepts protocol versions 2025-06-18, 2025-11-25 and 2026-07-28. The SDK's own
+client settled on 2025-11-25 in the tests; a 2026-07-28 host has not been tested.
 
 Claude Desktop (`claude_desktop_config.json`):
 
