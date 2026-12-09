@@ -72,11 +72,13 @@ SCHEMA = (
         added_terms text, gaps text, pdf_path text, matched_at text, primary key(source, ext_id))""",
     """create table if not exists applications(
         source text not null, ext_id text not null, arm text, pool text, theta real, planned_on text, applied_on text,
-        outcome text, outcome_on text, primary key(source, ext_id))""",
+        outcome text, outcome_on text, route text, evidence text, primary key(source, ext_id))""",
     "create table if not exists arm_stats(arm text primary key, applied int, positive int, posterior real, computed_at text)",
     """create table if not exists daily_plans(
         planned_on text primary key, created_at text, exploit_candidates int, explore_candidates int)""",
 )
+# Columns added after a warehouse was first created. CREATE TABLE above has them for new files; this adds them to old ones.
+ADDED_COLUMNS = (("applications", "route", "text"), ("applications", "evidence", "text"))
 
 # One job = its primary posting plus that posting's gold. Column aliases match contracts.StoredJob.
 _JOB_COLUMNS = """j.job_id, p.source, p.ext_id, p.title, p.company, p.location, p.url, p.apply_type, p.salary_lo,
@@ -224,6 +226,10 @@ class JobStore:
         self._conn.row_factory = sqlite3.Row
         for statement in SCHEMA:
             self._conn.execute(statement)
+        for table, column, kind in ADDED_COLUMNS:
+            names = {row["name"] for row in self._conn.execute(f"pragma table_info({table})")}
+            if column not in names:
+                self._conn.execute(f"alter table {table} add column {column} {kind}")
         self._conn.commit()
 
     def close(self) -> None:
@@ -616,6 +622,34 @@ class JobStore:
         )
         self._refresh_job(self._job_id_of(key))
         return True
+
+    def record_submission(self, key: tuple[str, str], *, applied_on: str, route: str, evidence: str, arm: str, pool: str) -> None:
+        """An application the apply step submitted: the date, the route and the evidence file. Keeps a planned pick's arm and pool."""
+        self._conn.execute("insert or ignore into applications(source, ext_id, arm, pool) values(?,?,?,?)", (*key, arm, pool))
+        self._conn.execute(
+            "update applications set applied_on=?, route=?, evidence=? where source=? and ext_id=?",
+            (applied_on, route, evidence, *key),
+        )
+        job_id = self._job_id_of(key)
+        if job_id is not None:
+            self._refresh_job(job_id)
+
+    def job_is_applied(self, key: tuple[str, str]) -> bool:
+        """True when any posting of this job has an application with an applied date (what the submit gate checks)."""
+        return (
+            self._conn.execute(
+                """select 1 from applications a join job_sources ap on ap.source=a.source and ap.ext_id=a.ext_id
+                   where a.applied_on is not null
+                   and ap.job_id = (select job_id from job_sources where source=? and ext_id=?) limit 1""",
+                key,
+            ).fetchone()
+            is not None
+        )
+
+    def applications_applied_on(self, day: str) -> list[StoredJob]:
+        """The jobs applied to on this date (one entry per application): the daily caps count these."""
+        rows = self._conn.execute(f"select {_JOB_COLUMNS} {_APPLICATION_FROM} where a.applied_on=? order by a.rowid", (day,))
+        return [_stored_job(r) for r in rows]
 
     def application_exists(self, key: tuple[str, str]) -> bool:
         return (
