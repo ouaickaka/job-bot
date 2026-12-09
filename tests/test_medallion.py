@@ -18,7 +18,7 @@ import pytest
 from jobbot.contracts import Advert, JobBotError, OfflineError, Reply, Screening, StoredAttachment
 from jobbot.engines import filtering_engine, reply_engine
 from jobbot.managers import ops_manager, search_manager, tracking_manager
-from jobbot.resource_access import advert_access, document_access, identity, mailbox_access, postings_access, raw_store
+from jobbot.resource_access import advert_access, decision_access, document_access, identity, mailbox_access, postings_access, raw_store
 from jobbot.resource_access.job_store import JobStore
 from jobbot.utilities import config, http
 from tests.conftest import NOW, posting
@@ -207,6 +207,48 @@ def test_a_second_replay_does_not_duplicate_replies(store, data_dir):
     tracking_manager.replay_replies(store=store, decisions=_Classifier())
     assert tracking_manager.replay_replies(store=store, decisions=_Classifier()) == 0
     assert store.counts()["replies"] == 1
+
+
+def test_rebuild_rederives_a_screening_from_a_recorded_decision_with_no_network(store, data_dir, secrets):
+    secrets("openrouter", "OR-KEY\n")
+    description = "Python and LLM agents, a senior role, remote UK. " * 12
+    job = posting(ext_id="1", title="Senior AI Engineer", company="Acme", description=description)
+    _assess_and_insert(store, job)
+    answers = {
+        "location_ok": {"noul": 0.9},
+        "seniority": {"choice": "senior"},
+        "fit": {"score": 3.0},
+        "red_flag": {"noul": 0.1},
+    }
+    calls = []
+
+    def provider(request):
+        calls.append(1)
+        return httpx.Response(200, json={"answers": answers, "usage": {"cost": 0.00002}})
+
+    # The original screening: screen() asks for exactly this request, and the answer is recorded in bronze.
+    from jobbot.engines import screening_engine
+
+    stored = store.find_job(job.key)
+    question_set = screening_engine.QUESTIONS
+    state = screening_engine.build_state(stored, description)
+    http.run(
+        lambda gw: decision_access.decide_many(gw, [(question_set, state)]),
+        transport=httpx.MockTransport(provider),
+    )
+    assert len(calls) == 1
+
+    class Adverts:
+        async def fetch_adverts(self, gateway, rows):
+            return [advert_access.Advert(row.description) for row in rows]
+
+    # The rebuild: offline, rules applied again, the answer comes from bronze. The provider is never called.
+    with http.use_policy(http.Policy(offline=True)):
+        saved = search_manager.screen(store=store, adverts=Adverts(), decisions=decision_access, rescreen=True)
+    assert saved == 1 and len(calls) == 1
+    rebuilt = store.find_job(job.key)
+    assert rebuilt.screened and rebuilt.jev_seniority == "senior"
+    assert rebuilt.final_score == screening_engine.combine(stored.score, answers).final_score
 
 
 def test_rescreen_keeps_a_stored_screening_when_bronze_has_no_answer(store, data_dir):
