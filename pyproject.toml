@@ -1,0 +1,50 @@
+[project]
+name = "job-bot"
+version = "0.1.0"
+description = "Personal job-search bot: find, screen, tailor and track applications."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx[http2]==0.29.0",
+    "markdown-it-py==4.3.0",
+    "mcp==2.3.0",
+    "pypdfium2==5.15.2",
+    "python-docx==1.2.0",
+    "selectolax==1.0.2",
+    "truststore==0.10.5",
+    "weasyprint==70.0",
+]
+
+[project.scripts]
+jobbot = "jobbot.clients.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "ruff==0.17.6",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.6,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 140
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+# Verbatim personal text (CV evidence, vocabulary and Jev question wording) keeps its original line lengths.
+[tool.ruff.lint.per-file-ignores]
+"src/jobbot/utilities/config.py" = ["E501"]
+"src/jobbot/engines/matching_engine.py" = ["E501"]
+"src/jobbot/engines/screening_engine.py" = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+python_files = ["test_*.py", "eval_*.py"]
+
+[tool.uv.build-backend]
+module-name = "jobbot"
