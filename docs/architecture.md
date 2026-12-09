@@ -70,8 +70,29 @@ managers may read bronze but never write it, and that only `resource_access/appl
 | Prompt conventions for every model-facing text | `docs/prompting.md` | one page |
 | Command-line interface | `clients/cli.py` | one file |
 | Personal values, paths, secret locations | `utilities/config.py`, `config.toml` | those two |
-| Apply routes (an employer's form, a job board's form) | `resource_access/application_access.py` (protocol, registry, per-job files) and one adapter per route in `resource_access/applications/` | the adapter and its `register`; no manager change |
+| Apply routes (an employer's form, a job board's form) | `resource_access/application_access.py` (protocol, registry, per-job files) and one adapter per route in `resource_access/applications/` | the adapter module and its entry in `applications/__init__.py` `adapters()`; no manager change |
 | Apply sequence: route, open, read, answer, fill, screenshot, gated submit, records | `managers/apply_manager.py` | one file |
+
+### Apply routes: where each one is likely to break
+
+Each route is one module in `resource_access/applications/`. None of them has been run against the live site: the fixtures
+under `tests/fixtures/forms/` copy each route's markup from memory, and the tests prove the adapter logic against those pages
+only. The first real run is `jobbot apply --check-routes` on a shortlisted job of each route. The ratings below are the
+expected risk, not measurements.
+
+| Route | Detected by | Markup drift | Anti-bot | Login | Flow and what is left to a person |
+|---|---|---|---|---|---|
+| Ashby | `jobs.ashbyhq.com` | medium: a React form with generated field ids | low | none | opens `<job>/application`; submit: Submit Application |
+| Greenhouse | `boards.greenhouse.io`, `job-boards.greenhouse.io` (and EU), `grnh.se`, any `?gh_jid=` embed | low: long-standing public markup; `#grnhse_iframe` for embeds | low | none | the form on the advert page, or inside the embed frame; a react-select drop-down reads as a blank question, so the run needs review |
+| Lever | `jobs.lever.co` | low to medium | low | none | opens `<job>/apply`; custom questions read from the label beside the field |
+| Workable | `apply.workable.com` | medium | medium: a challenge page is possible | none | opens `<job>/apply/` |
+| SmartRecruiters | `jobs.smartrecruiters.com` | high: some advert pages show the form only after an Apply button | medium | none | presses Apply when no field is shown yet; the one-click form's own URL is not verified |
+| Reed | `reed.co.uk/jobs/` | high | high: Reed's apply step is behind its site protection and a sign-in | `jobbot apply --login reed` once; the profile is `data/browser/reed/` | presses Apply now, then the CV choice, screening questions and the final Apply now (the submit). The sign-in URL is a guess to check on first use |
+| LinkedIn Easy Apply | `linkedin.com/jobs/view/<id>` and only `apply_type` `linkedin_easy_apply` | high: class names churn | very high: automation is detected; LinkedIn's terms restrict automated access | `jobbot apply --login linkedin` once; the profile is `data/browser/linkedin/` | walks the modal; questions on steps after the first need answers the run already has (see Deferred). Capped at 8 a day (`linkedin_daily`) |
+
+Other sites (Workday, iCIMS, Taleo, a company's own careers page) have no adapter: their adverts are applied to by hand.
+Every route runs headless with a desktop user agent and en-GB locale; a route that needs a sign-in keeps its own browser
+profile. A failed route stops its own run and records why; it never submits in its place.
 
 ## Medallion layers (bronze → silver → gold)
 
@@ -248,6 +269,9 @@ The warehouse schema is created idempotently on connect (`CREATE ... IF NOT EXIS
   the tool is not registered until the host's upload extension ships and `attachment_access` can parse the file.
 - **`jobs_run` task `rebuild`**: the shared steps exist (`steps.rebuild_steps`); wiring is one entry in the MCP task list,
   run under `http.use_policy(Policy(offline=True))` as `cli._rebuild` does.
-- **Route adapters**: the apply step is built (engine, manager, CLI, MCP tool, caps, kill switch, evidence) but no route is
-  registered, so every advert is applied to by hand. A browser adapter goes in `resource_access/applications/`.
+- **LinkedIn questions on later Easy Apply steps**: the manager reads questions once, so the LinkedIn route can answer a later
+  step only with an answer it already has. A required question without one stops the run before the submit step. Closing this
+  needs a read-answer-fill loop in `apply_manager` (see the volatility table below).
+- **Greenhouse pre-read from the public boards API** (`boards-api.greenhouse.io`, `?questions=true`): optional, not built. The
+  route reads the form from the page itself.
 - **Tasks across restarts**: runs live in memory. A durable store is a storage change and waits for the bronze layer.

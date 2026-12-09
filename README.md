@@ -56,12 +56,26 @@ Exit codes: 0 ok, 1 failure, 2 bad usage. `daily` keeps going past a failing ste
 `rebuild` is offline by policy: it reads what was recorded. `--refresh-decisions` is the only way it calls the AI provider,
 and it costs money. See [docs/architecture.md](docs/architecture.md) for the layers and the flows.
 
+## Application routes (browser forms)
+
+The apply step fills an application form in a headless browser for these sites: Ashby, Greenhouse, Lever, Workable,
+SmartRecruiters, Reed and LinkedIn Easy Apply. Any other site stays manual. Two routes need a sign-in, which you do once:
+
+```sh
+uv run jobbot apply --login linkedin     # opens a visible browser; sign in; it returns when the feed loads
+uv run jobbot apply --login reed         # opens Reed's sign-in page; returns once you have left it
+uv run jobbot apply --check-routes       # one dry run per route on a shortlisted job of that route: PASS or FAIL
+```
+
+The sign-in lives in `data/browser/linkedin/` and `data/browser/reed/`. Keep `data/` private. The route checks use
+the warehouse: a route with no shortlisted job reports FAIL with that reason. They never submit.
+
 ## Data outputs (under `data/`, git-ignored)
 
 `warehouse.db` (silver and gold: jobs, sources, screenings, matches, applications, replies), `bronze/` (every raw
 payload, gzip, content addressed, with `bronze/manifest.db`), `shortlist.md`, `screened.md`, `ats.md`, `today.md`,
 `learning.md`, `replies.md`, `cvs/` (tailored PDFs and their markdown), `attachments/` (job-related mail attachments),
-`ats_slugs.json`, `last_run.json` (timings of the last run), `problems.jsonl` (problems reported through the MCP server, one JSON line each), `applications/<source>-<ext_id>/` (per job: `run.json` with every question, answer and its source; `evidence.json` after a submit; screenshots; `submitting.json` while a submit is in progress). While `data/STOP` exists, nothing is submitted. A pre-medallion `jobs.db` is read once by
+`ats_slugs.json`, `last_run.json` (timings of the last run), `problems.jsonl` (problems reported through the MCP server, one JSON line each), `applications/<source>-<ext_id>/` (per job: `run.json` with every question, answer and its source; `evidence.json` after a submit; screenshots; `submitting.json` while a submit is in progress), `browser/<route>/` (sign-in profiles for LinkedIn and Reed). While `data/STOP` exists, nothing is submitted. A pre-medallion `jobs.db` is read once by
 `migrate-legacy`; the bot refuses to start on it until that has run.
 
 ## Costs
@@ -172,6 +186,5 @@ in-process: a 2025-11-25 client for the handshake paths and a 2026-07-28 client 
 - MCP wiring of `rebuild` (the shared steps exist; see docs/architecture.md).
 - File uploads: a documented, disabled contract only (see docs/mcp-usage.md). No tool accepts uploads yet.
 - Tasks that survive a restart (runs live in memory for one hour).
-- Route adapters for application forms. The apply step (engine, manager, `jobbot apply`, `jobs_apply`) and the route registry
-  exist, but no route is registered yet, so every advert is applied to by hand (status `manual`). Browser routes go in
-  `resource_access/applications/`, the only package allowed to import playwright.
+- LinkedIn Easy Apply questions on steps after the first: the apply manager reads questions once, so a later-step question is
+  answered only when the run already has its answer (see docs/architecture.md). Greenhouse's public boards API is not used.
