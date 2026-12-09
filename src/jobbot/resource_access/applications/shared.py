@@ -49,6 +49,8 @@ INSTALL_HINT = "Chromium is not installed for Playwright: run `uv run playwright
 READ_FIELDS = r"""(root) => {
   const scope = root || document;
   const FIELD = 'input, select, textarea';
+  const MARK = '[class*="required" i], [class*="asterisk" i], [class*="mandatory" i]';
+  const token = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const clean = (text) => (text || '').replace(/\s+/g, ' ').trim();
   const textOf = (node) => {
     if (!node) return '';
@@ -56,8 +58,9 @@ READ_FIELDS = r"""(root) => {
     copy.querySelectorAll('input, select, textarea, option, script, style').forEach((n) => n.remove());
     return clean(copy.textContent);
   };
-  const labelledBy = (el) => (el.getAttribute('aria-labelledby') || '')
-    .split(/\s+/).filter(Boolean).map((id) => textOf(document.getElementById(id))).join(' ').trim();
+  const labelledNodes = (el) => (el.getAttribute('aria-labelledby') || '')
+    .split(/\s+/).filter(Boolean).map((id) => document.getElementById(id)).filter(Boolean);
+  const labelledBy = (el) => labelledNodes(el).map(textOf).join(' ').trim();
   const ownLabel = (el) => {
     const named = labelledBy(el) || clean(el.getAttribute('aria-label'));
     if (named) return named;
@@ -68,26 +71,66 @@ READ_FIELDS = r"""(root) => {
     const wrapper = el.closest('label');
     return wrapper ? textOf(wrapper) : '';
   };
-  const groupOf = (el) => {
+  const groupNode = (el) => {
     const legend = el.closest('fieldset') && el.closest('fieldset').querySelector('legend');
-    if (legend) return textOf(legend);
-    const group = el.closest('[role="radiogroup"], [role="group"]');
-    return group ? (labelledBy(group) || clean(group.getAttribute('aria-label'))) : '';
+    return legend || el.closest('[role="radiogroup"], [role="group"]');
+  };
+  const groupOf = (el) => {
+    const group = groupNode(el);
+    if (!group) return '';
+    return group.tagName === 'LEGEND' ? textOf(group) : (labelledBy(group) || clean(group.getAttribute('aria-label')));
   };
   // A question label that sits beside the field rather than on it (a div above the options, say). The nearest label that
   // comes before the field, in the nearest container that has one.
-  const nearbyOf = (el) => {
+  const nearbyNode = (el) => {
     let box = el.parentElement;
     for (let depth = 0; box && depth < 3; depth += 1, box = box.parentElement) {
-      let found = '';
+      let found = null;
       for (const cand of box.querySelectorAll('label, legend, h1, h2, h3, h4, [class*="label"]')) {
         if (cand.contains(el) || cand.querySelector(FIELD)) continue;
         if (!(cand.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
-        found = textOf(cand) || found;
+        if (textOf(cand)) found = cand;
       }
       if (found) return found;
     }
-    return '';
+    return null;
+  };
+  // A required mark: a star or asterisk in the text of a label, a required or asterisk element inside it, or a star drawn
+  // with CSS (::before / ::after). The label may be any of the field's labels, not only the one that names it.
+  const hasMark = (node) => {
+    if (!node) return false;
+    if (/[*\u2731]/.test(node.textContent || '') || node.querySelector(MARK)) return true;
+    return ['::before', '::after'].some((pseudo) => {
+      const content = getComputedStyle(node, pseudo).content;
+      return !!content && content !== 'none' && content !== 'normal' && /[*\u2731]/.test(content);
+    });
+  };
+  const siblingMark = (el) => {
+    const box = el.parentElement;
+    if (!box || box.querySelectorAll(FIELD).length !== 1) return false;
+    return Array.from(box.querySelectorAll(MARK)).some((node) => !node.contains(el));
+  };
+  const requiredMarked = (el, nearby) => {
+    const nodes = [...Array.from(el.labels || []), ...labelledNodes(el), nearby, groupNode(el)];
+    return nodes.some(hasMark) || siblingMark(el);
+  };
+  // A selector that finds this field and no other, captured now. Positions drift when a page re-renders, so the apply
+  // routes never address a field by its index. An id or name when either is unique; else a marker set on the element.
+  const countOf = (css) => { try { return document.querySelectorAll(css).length; } catch (e) { return -1; } };
+  const handleOf = (el, tag, type, i) => {
+    if (el.id && countOf('#' + CSS.escape(el.id)) === 1) return '#' + CSS.escape(el.id);
+    const name = el.getAttribute('name');
+    if (name) {
+      let css = tag + '[name="' + CSS.escape(name) + '"]';
+      if (type === 'radio' || type === 'checkbox') {
+        const value = el.getAttribute('value');
+        if (value !== null) css += '[value="' + CSS.escape(value) + '"]';
+      }
+      if (countOf(css) === 1) return css;
+    }
+    const attr = token + '-' + i;
+    el.setAttribute('data-jobbot-field', attr);
+    return '[data-jobbot-field="' + attr + '"]';
   };
   const skip = new Set(['hidden', 'submit', 'button', 'reset', 'image']);
   const out = [];
@@ -101,7 +144,8 @@ READ_FIELDS = r"""(root) => {
     if (!drawn(el) && !(type === 'file' && el.parentElement && drawn(el.parentElement))) return;
     const own = ownLabel(el);
     const group = groupOf(el);
-    const nearby = nearbyOf(el);
+    const nearby = nearbyNode(el);
+    const nearbyText = textOf(nearby);
     let filled;
     if (type === 'checkbox' || type === 'radio') filled = el.checked;
     else if (type === 'file') filled = el.files.length > 0;
@@ -109,8 +153,9 @@ READ_FIELDS = r"""(root) => {
     else filled = el.value.trim() !== '';
     out.push({
       i, tag, type, role: el.getAttribute('role') || '', name: el.getAttribute('name') || '', id: el.id || '',
-      value: el.value || '', label: own, group, nearby, filled,
-      required: el.required || el.getAttribute('aria-required') === 'true' || /[*\u2731]/.test([own, group, nearby].join(' ')),
+      value: el.value || '', label: own, group, nearby: nearbyText, filled, sel: handleOf(el, tag, type, i),
+      required: el.required || el.getAttribute('aria-required') === 'true' || requiredMarked(el, nearby)
+        || /[*\u2731]/.test([own, group, nearbyText].join(' ')),
       options: tag === 'select' ? Array.from(el.options).filter((o) => o.value !== '' && !o.disabled).map((o) => clean(o.textContent)) : [],
     });
   });
@@ -294,10 +339,11 @@ def _slug(text: str) -> str:
 
 @dataclass
 class Control:
-    """One question on the page and the field(s) that answer it. `indices` are the positions of those fields in the scope."""
+    """One question on the page and the field(s) that answer it. `selectors` are the stable handles of those fields (see
+    READ_FIELDS): one per field, and for a radio group or a checkbox list one per option, in option order."""
 
     question: FormQuestion
-    indices: list[int]
+    selectors: list[str]
     filled: bool = False
 
 
@@ -314,7 +360,7 @@ def group_controls(fields: list[dict[str, Any]]) -> list[Control]:
     controls = []
     for members in groups.values():
         question = _question(members, taken)
-        controls.append(Control(question, [member["i"] for member in members], any(member["filled"] for member in members)))
+        controls.append(Control(question, [member["sel"] for member in members], any(member["filled"] for member in members)))
     return controls
 
 
@@ -362,37 +408,49 @@ class Form:
         self.controls = {control.question.id: control for control in group_controls(scope.evaluate(READ_FIELDS))}
         return [control.question for control in self.controls.values()]
 
-    def fill(self, answers: list[Answer], cv_path: Path | None) -> None:
-        """Put each answer into the field of its question. An answer for a question this form does not have is an error."""
+    def fill(self, answers: list[Answer], cv_path: Path | None) -> list[FormQuestion]:
+        """Put each answer into the field of its question. Returns the questions whose answer did not go in, so the caller
+        can leave them for a person. An answer for a question this form does not have is an error."""
+        unfilled: list[FormQuestion] = []
         for answer in answers:
             control = self.controls.get(answer.question_id)
             if control is None:
                 raise JobBotError(f"the form has no field for question {answer.question_id!r}")
             if self._fill_one(control, answer.value, cv_path):
                 control.filled = True
+            else:
+                unfilled.append(control.question)
+        return unfilled
 
-    def _field(self, index: int) -> Locator:
-        return self.scope.locator(FIELD_SELECTOR).nth(index)
+    def _field(self, control: Control, position: int = 0) -> Locator:
+        """The field behind one selector. Exactly one must match: a handle that finds nothing means the form changed."""
+        found = self.scope.locator(control.selectors[position])
+        if found.count() != 1:
+            raise JobBotError(f"{control.question.label[:80]!r}: its field is no longer on the page, so nothing was sent")
+        return found.first
 
     def _fill_one(self, control: Control, value: str, cv_path: Path | None) -> bool:
         question = control.question
         if question.kind == "file":
             if cv_path is None:
                 return False
-            self._field(control.indices[0]).set_input_files(str(cv_path))
+            field = self._field(control)
+            if field.evaluate("element => element.tagName === 'INPUT' && element.type === 'file'") is not True:
+                raise JobBotError(f"{question.label[:80]!r}: the field found for this file question is not a file input")
+            field.set_input_files(str(cv_path))
         elif question.kind in ("text", "textarea", "number", "date"):
-            self._field(control.indices[0]).fill(value)
+            self._field(control).fill(value)
         elif question.kind == "select":
             if not question.options:
                 raise JobBotError(f"{question.label[:80]!r}: this drop-down has no options the route can pick from")
             position = _option_position(question, value)
-            self._field(control.indices[0]).select_option(label=question.options[position])
+            self._field(control).select_option(label=question.options[position])
         elif question.kind == "radio" or (question.kind == "checkbox" and question.options):
-            self._field(control.indices[_option_position(question, value)]).check()
+            self._field(control, _option_position(question, value)).check()
         elif question.kind == "checkbox":
             if not _truthy(value):
                 return False
-            self._field(control.indices[0]).check()
+            self._field(control).check()
         return True
 
 
@@ -452,10 +510,11 @@ class FormRoute:
     def read_questions(self) -> list[FormQuestion]:
         return self.form.read(self.scope())
 
-    def fill(self, answers: list[Answer], cv_path: Path | None) -> None:
-        self.form.fill(answers, cv_path)
+    def fill(self, answers: list[Answer], cv_path: Path | None) -> list[FormQuestion]:
+        unfilled = self.form.fill(answers, cv_path)
         if self.submit_button() is None:
             raise JobBotError(f"{self.name}: no submit button ({' / '.join(self.submit_names)}) on the form: nothing was sent")
+        return unfilled
 
     def screenshot(self, path: Path) -> None:
         screenshot_page(self.page, path)

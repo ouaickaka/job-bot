@@ -16,7 +16,7 @@ from tests.fakes import FakeRoute
 def _field(i, **overrides):
     field = {
         "i": i, "tag": "input", "type": "text", "role": "", "name": "", "id": "", "value": "", "label": "", "group": "",
-        "nearby": "", "filled": False, "required": False, "options": [],
+        "nearby": "", "filled": False, "required": False, "options": [], "sel": f"#f{i}",
     }  # fmt: skip
     field.update(overrides)
     return field
@@ -175,7 +175,7 @@ def test_a_radio_group_is_one_question_with_its_options_and_any_required_mark():
         ["Yes", "No"],
         True,
     )
-    assert controls[0].indices == [0, 1]
+    assert controls[0].selectors == ["#f0", "#f1"]
 
 
 def test_a_single_checkbox_is_a_consent_question_with_no_options():
