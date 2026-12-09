@@ -137,12 +137,25 @@ READ_FIELDS = r"""(root) => {
     el.setAttribute('data-jobbot-field', attr);
     return '[data-jobbot-field="' + attr + '"]';
   };
+  const comboRequired = (el) => {
+    if (el.getAttribute('role') !== 'combobox') return false;
+    let box = el.parentElement;
+    for (let depth = 0; box && depth < 5; depth += 1, box = box.parentElement) {
+      const companion = box.querySelector('input[aria-hidden="true"][tabindex="-1"]');
+      if (companion) return companion.required;
+      if (box.querySelectorAll('[role="combobox"]').length > 1) return false;
+    }
+    return false;
+  };
   const skip = new Set(['hidden', 'submit', 'button', 'reset', 'image']);
   const out = [];
   Array.from(scope.querySelectorAll(FIELD)).forEach((el, i) => {
     const tag = el.tagName.toLowerCase();
     const type = tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : tag;
     if (skip.has(type) || el.disabled) return;
+    // A react-select's hidden companion (aria-hidden, out of the tab order) only carries the widget's `required` flag for
+    // the browser; it is not a question of its own. Its flag is read from the combobox beside it (comboRequired).
+    if (type !== 'file' && el.getAttribute('aria-hidden') === 'true' && el.tabIndex < 0) return;
     // A visually hidden file input (the page shows an 'Upload' button instead) still counts when its own container is drawn.
     // A file input inside a hidden step does not: its container is not drawn either.
     const drawn = (node) => node.getClientRects().length > 0;
@@ -160,7 +173,7 @@ READ_FIELDS = r"""(root) => {
       i, tag, type, role: el.getAttribute('role') || (el.getAttribute('aria-autocomplete') ? 'combobox' : ''),
       name: el.getAttribute('name') || '', id: el.id || '',
       value: el.value || '', label: own, group, nearby: nearbyText, filled, sel: handleOf(el, tag, type, i),
-      required: el.required || el.getAttribute('aria-required') === 'true' || requiredMarked(el, nearby)
+      required: el.required || el.getAttribute('aria-required') === 'true' || comboRequired(el) || requiredMarked(el, nearby)
         || /[*\u2731]/.test([own, group, nearbyText].join(' ')),
       options: tag === 'select' ? Array.from(el.options).filter((o) => o.value !== '' && !o.disabled).map((o) => clean(o.textContent)) : [],
     });
@@ -455,6 +468,19 @@ def typeahead_choice(texts: list[str], typed: str, preferred: tuple[str, ...] = 
     return None
 
 
+def typeahead_attempts(value: str) -> list[str]:
+    """What to type into a typeahead, in order: the whole value, then each comma part from the broadest (last) one, so
+    "Wolverhampton, United Kingdom" still finds a list that holds only countries. A "prefer not to say" answer is also
+    tried as its first two words, since sites word it differently."""
+    attempts = [value.strip()]
+    parts = [part.strip() for part in value.split(",") if part.strip()]
+    if len(parts) > 1:
+        attempts += list(reversed(parts))
+    if re.match(r"(?i)(prefer not|i don.t wish|decline)", value.strip()):
+        attempts += ["Prefer not", "Decline", "I don't wish"]
+    return list(dict.fromkeys(attempts))
+
+
 class Form:
     """The fields of one form, or one step of it. read() finds them; fill() puts answers into them by question id."""
 
@@ -567,17 +593,18 @@ class Form:
                     option.click()
                     return self._shows(field, text)
             return False
-        field.fill("")
-        field.press_sequentially(value, delay=30)
-        options = self._wait_for_options()
-        texts = [clean_label(option.inner_text()) for option in options]
-        position = typeahead_choice(texts, value)
-        if position is None:
-            field.press("Escape")
-            field.fill("")  # the typed text is not an answer: take it back out of the field
-            return False
-        options[position].click()
-        return self._shows(field, texts[position])
+        for typed in typeahead_attempts(value):
+            field.fill("")
+            field.press_sequentially(typed, delay=30)
+            options = self._wait_for_options()
+            texts = [clean_label(option.inner_text()) for option in options]
+            position = typeahead_choice(texts, typed)
+            if position is not None:
+                options[position].click()
+                return self._shows(field, texts[position])
+        field.press("Escape")
+        field.fill("")  # the typed text is not an answer: take it back out of the field
+        return False
 
 
 # --- the route base class --------------------------------------------------------------------------

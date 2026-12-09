@@ -215,3 +215,11 @@ def test_a_cookie_banner_over_the_form_is_accepted_and_manage_settings_is_never_
     assert page.locator("#onetrust-banner-sdk").count() == 0
     assert page.evaluate("document.body.dataset.manage") is None
     assert dismiss_cookie_banner(page) is False
+
+
+def test_typeahead_attempts_fall_back_from_the_city_to_the_country_and_to_other_prefer_not_wordings():
+    from jobbot.resource_access.applications.shared import typeahead_attempts
+
+    assert typeahead_attempts("Wolverhampton, United Kingdom") == ["Wolverhampton, United Kingdom", "United Kingdom", "Wolverhampton"]
+    assert typeahead_attempts("Wolverhampton") == ["Wolverhampton"]
+    assert typeahead_attempts("I don't wish to answer")[1:] == ["Prefer not", "Decline", "I don't wish"]

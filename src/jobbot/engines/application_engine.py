@@ -53,7 +53,7 @@ _OTHER_DOCUMENT = re.compile(r"\b(cover letter|covering letter|portfolio|certifi
 _EQUAL_OPPORTUNITY = re.compile(
     r"\b(gender|ethnic\w*|race|racial|disabilit\w*|sexual orientation|religio\w*|belief|veteran|transgender|diversity|"
     r"pregnan\w*|marital|age group|age range|age bracket|age band|your age|caring responsibilit\w*|carer|dependants?|"
-    r"socio.?economic|social class|civil partnership)\b"
+    r"socio.?economic|social class|civil partnership|hispanic|latin[oax])\b"
 )
 _PREFER_NOT = (
     "prefer not",
@@ -247,6 +247,8 @@ def _answer_one(question: FormQuestion, bank: dict[str, Any], cv_path: str | Non
         if question.kind in CHOICE_KINDS and question.options:
             option = _prefer_not(question.options)
             return Answer(question.id, option, "default", BANK_CONFIDENCE) if option else None
+        if question.kind == "select" and not question.options:  # a typeahead: the route tries the usual wordings
+            return Answer(question.id, "Prefer not to say", "default", BANK_CONFIDENCE)
         return None
     if _VANITY.search(label):
         return None
