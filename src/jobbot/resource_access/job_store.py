@@ -74,6 +74,8 @@ SCHEMA = (
         source text not null, ext_id text not null, arm text, pool text, theta real, planned_on text, applied_on text,
         outcome text, outcome_on text, primary key(source, ext_id))""",
     "create table if not exists arm_stats(arm text primary key, applied int, positive int, posterior real, computed_at text)",
+    """create table if not exists daily_plans(
+        planned_on text primary key, created_at text, exploit_candidates int, explore_candidates int)""",
 )
 
 # One job = its primary posting plus that posting's gold. Column aliases match contracts.StoredJob.
@@ -524,6 +526,28 @@ class JobStore:
             """insert or ignore into applications(source, ext_id, arm, pool, theta, planned_on)
                values(?,?,?,?,?,?)""",
             [(p.job.source, p.job.ext_id, p.arm, p.pool, round(p.theta, 4), today) for p in picks],
+        )
+
+    def plan_exists(self, planned_on: str) -> bool:
+        """True once a day's plan was written, even an empty one. A day with picks from before daily_plans existed also counts."""
+        if self._conn.execute("select 1 from daily_plans where planned_on=?", (planned_on,)).fetchone() is not None:
+            return True
+        return self._conn.execute("select 1 from applications where planned_on=? limit 1", (planned_on,)).fetchone() is not None
+
+    def plan_counts(self, planned_on: str) -> tuple[int, int] | None:
+        """The candidate pool sizes the plan was drawn from, or None for a plan written before they were kept."""
+        row = self._conn.execute(
+            "select exploit_candidates, explore_candidates from daily_plans where planned_on=?", (planned_on,)
+        ).fetchone()
+        if row is None or row["exploit_candidates"] is None:
+            return None
+        return row["exploit_candidates"], row["explore_candidates"]
+
+    def record_plan(self, planned_on: str, exploit_count: int, explore_count: int) -> None:
+        self._conn.execute(
+            """insert or replace into daily_plans(planned_on, created_at, exploit_candidates, explore_candidates)
+               values(?,datetime('now'),?,?)""",
+            (planned_on, exploit_count, explore_count),
         )
 
     def applications_with_company(self) -> list[ApplicationRecord]:

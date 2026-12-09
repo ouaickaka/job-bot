@@ -269,14 +269,26 @@ def pick(
     store: job_store.JobStore | None = None,
     reports=report_access,
 ) -> list[Pick]:
-    """Choose today's applications from the eligible pools and record them."""
+    """Choose today's applications from the eligible pools and record them.
+
+    Idempotent per day: once a day's plan exists, a rerun returns that plan and adds nothing. Without this a rerun after a new
+    search would draw five more picks, because the first five are now applications and are no longer candidates.
+    """
     today = today or date.today().isoformat()
     db = _store(store)
+    if db.plan_exists(today):
+        picks = db.planned_picks(today)
+        counts = db.plan_counts(today)
+        if counts is not None:
+            reports.write_today(today, picks, *counts)
+        log.info("plan for %s already exists: %d picks kept, nothing added", today, len(picks))
+        return picks
     exploit, explore = selection_engine.eligible(db.load_all_jobs(), db.application_keys())
     stats = selection_engine.arm_stats(db.outcomes_by_arm())
     picks = selection_engine.draw(exploit, explore, stats, today)
     with db.transaction():
         db.insert_picks(picks, today)
+        db.record_plan(today, len(exploit), len(explore))
     reports.write_today(today, picks, len(exploit), len(explore))
     pools = {name: sum(1 for p in picks if p.pool == name) for name in (selection_engine.POOL_BEST, selection_engine.POOL_POT_LUCK)}
     log.info(
