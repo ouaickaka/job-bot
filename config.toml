@@ -1,0 +1,60 @@
+# job-bot configuration. Personal project, not company work.
+# Secrets are NOT stored here: they live in ~/.config/job-bot/ (see README.md).
+
+# Companies to watch on their own Greenhouse / Lever / Ashby boards.
+# Slugs that do not exist are skipped; working ones are cached in data/ats_slugs.json.
+[companies]
+slugs = [
+    "synthesia", "elevenlabs", "polyai", "wayve", "cohere", "mistral", "anthropic", "openai", "huggingface", "faculty",
+    "tractable", "peakai", "signal-ai", "cleo", "monzo", "starlingbank", "revolut", "wise", "gocardless", "checkout",
+    "deliveroo", "octopusenergy", "kraken", "thoughtmachine", "onfido", "quantexa", "lindus-health", "unitary", "luminance",
+    "robin-ai", "tessl", "stability", "photoroom", "lovable", "n8n", "langchain", "cursor", "perplexity", "vercel", "supabase",
+    "cloudflare", "deepmind", "isomorphiclabs", "granola", "attio", "incident-io", "dojo", "zilch", "multiverse", "paddle",
+    "snyk", "darktrace", "graphcore", "cera", "healthhero", "spotify", "palantir", "datadog", "gitlab", "retool", "replit",
+    "modal", "together", "fireworks", "runway", "harvey", "writer", "glean", "sierra", "decagon", "intercom", "bending-spoons",
+]
+
+[search]
+# Enabled job sources (adapter names in src/jobbot/resource_access/postings/).
+sources = ["adzuna", "reed", "jooble", "ats", "linkedin"]
+keywords = [
+    "AI Engineer", "Lead AI Engineer", "Senior AI Engineer", "AI Lead", "Head of AI", "Agentic", "LLM Engineer",
+    "AI Solutions Engineer", "Forward Deployed Engineer", "AI Automation", "AI Architect",
+]
+# A job passes location if it is remote in the UK, or within commuting range of Wolverhampton.
+ok_locations = [
+    "remote", "wolverhampton", "birmingham", "west midlands", "solihull", "coventry", "telford", "walsall", "dudley",
+    "stafford", "lichfield", "manchester",
+]
+allow_uk_hybrid = true # happy to travel within reason; not relocating
+min_salary_gbp = 60000
+max_age_days = 14
+exclude_title_words = [
+    "junior", "graduate", "intern", "apprentice", "trainee", "data scientist", ".net", "java developer", "sales executive", "recruiter",
+]
+
+# Personal details and the truthful answer bank. Used by the future apply step; kept here as the single source of truth.
+[profile]
+name = "Kaka Patel"
+email = "ouaickaka@icloud.com"
+phone = "07739049134"
+location = "Wolverhampton, UK"
+linkedin = "linkedin.com/in/kakapatel"
+cv_pdf = "~/Documents/Finances/Kaka_Patel_CV_2026-2027.pdf"
+
+[answers]
+right_to_work_uk = "Yes"
+needs_sponsorship = "No"
+notice_period = "6 months"
+willing_to_travel = "Yes"
+willing_to_relocate = "No"
+salary_expectation_gbp = 85000
+
+[answers.years]
+ai_llm_agentic = 2
+python = 2
+typescript_javascript_react = 2
+claude_code = 1
+leadership_management = 1
+aws_docker_terraform_sql = 1
+not_used = 0 # Azure, Kubernetes, Java, C#, ML model training, etc.
