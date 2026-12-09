@@ -78,7 +78,6 @@ _LOCATION = re.compile(
 )
 _NOT_THIS_LOCATION = re.compile(r"\b(relocat\w*|office|interview|preferred|work location|job location|hub|site|travel)\b")
 LOCATION_TEXT = "Wolverhampton, United Kingdom"  # a free-text location field
-LOCATION_TYPED = "Wolverhampton"  # a typeahead location field: typed, then the best option is picked on the form
 # In order of preference. A tier matches the first option (in form order) that fits it.
 LOCATION_PREFERENCES = (
     r"\bunited kingdom\b|\buk\b",
@@ -206,7 +205,7 @@ def _prefer_not(options: list[str]) -> str | None:
 
 def _location_answer(question: FormQuestion) -> Answer | None:
     """The bank's place of work for a location question. A choice takes the first preferred option the form offers; a
-    typeahead (a select with no options until typed in) takes the typed city; free text takes the full place. None when a
+    typeahead (a select with no options until typed in) and free text take the full place. None when a
     choice offers none of the preferred places: the rules below decide, so nothing is guessed here."""
     if question.kind in CHOICE_KINDS and question.options:
         names = [_norm(option) for option in question.options]
@@ -215,9 +214,7 @@ def _location_answer(question: FormQuestion) -> Answer | None:
                 if re.search(pattern, name):
                     return Answer(question.id, option, "bank", BANK_CONFIDENCE)
         return None
-    if question.kind == "select":
-        return Answer(question.id, LOCATION_TYPED, "bank", BANK_CONFIDENCE)
-    if question.kind in ("text", "textarea"):
+    if question.kind in ("select", "text", "textarea"):  # a typeahead tries the city, then the country (typeahead_attempts)
         return Answer(question.id, LOCATION_TEXT, "bank", BANK_CONFIDENCE)
     return None
 

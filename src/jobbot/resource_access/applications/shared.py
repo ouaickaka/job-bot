@@ -376,6 +376,11 @@ def clean_label(text: str | None) -> str:
     return label[:MAX_LABEL]
 
 
+def _compact(text: str) -> str:
+    """Only the letters and digits, lower case: "United Kingdom +44" and "United Kingdom+44" are the same option."""
+    return re.sub(r"[^0-9a-z]", "", text.lower())
+
+
 def _loose(text: str) -> str:
     return " ".join(text.strip().lower().split()).rstrip(".")
 
@@ -480,13 +485,13 @@ def typeahead_choice(texts: list[str], typed: str, preferred: tuple[str, ...] = 
 
 
 def typeahead_attempts(value: str) -> list[str]:
-    """What to type into a typeahead, in order: the whole value, then each comma part from the broadest (last) one, so
-    "Wolverhampton, United Kingdom" still finds a list that holds only countries. A "prefer not to say" answer is also
+    """What to type into a typeahead, in order: the whole value, then each comma part from the narrowest (first) one, so
+    a list of cities finds the city and a list that holds only countries still finds "United Kingdom". A "prefer not to say" answer is also
     tried as its first two words, since sites word it differently."""
     attempts = [value.strip()]
     parts = [part.strip() for part in value.split(",") if part.strip()]
     if len(parts) > 1:
-        attempts += list(reversed(parts))
+        attempts += parts
     if re.match(r"(?i)(prefer not|i don.t wish|decline)", value.strip()):
         attempts += ["Prefer not", "Decline", "I don't wish"]
     return list(dict.fromkeys(attempts))
@@ -596,7 +601,7 @@ class Form:
     def _shows(self, field: Locator, text: str) -> bool:
         """Whether the widget now shows `text`: its input value, or the visible text of its container."""
         shown = field.evaluate(SHOWN_TEXT)
-        return _loose(text) in _loose(shown)
+        return _loose(text) in _loose(shown) or _compact(text) in _compact(shown)
 
     def _fill_combobox(self, control: Control, value: str) -> bool:
         """Put one option into a combobox. With known options, click the one that matches. Without (a typeahead), type the
@@ -607,7 +612,7 @@ class Form:
         if question.options:
             for option in self._visible_options():
                 text = clean_label(option.inner_text())
-                if _loose(text) == _loose(value):
+                if _loose(text) == _loose(value) or _compact(text) == _compact(value):
                     option.click()
                     return self._shows(field, text)
             return False

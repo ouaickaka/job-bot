@@ -308,8 +308,8 @@ def test_a_location_choice_with_no_preferred_option_is_not_guessed():
     assert resolve_one(q("yn", "Are you based in the UK?", "radio", ["Yes", "No"], True))[2]  # yes/no goes on to Jev
 
 
-def test_a_typeahead_location_is_typed_as_the_city_and_free_text_gets_the_full_place():
-    assert value_of(q("t", "Where are you located?", "select", [], True)) == "Wolverhampton"
+def test_a_typeahead_location_and_free_text_both_get_the_full_place():
+    assert value_of(q("t", "Where are you located?", "select", [], True)) == "Wolverhampton, United Kingdom"
     assert value_of(q("f", "Where are you located?", "text", [], True)) == "Wolverhampton, United Kingdom"
 
 
