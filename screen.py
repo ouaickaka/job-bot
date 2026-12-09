@@ -39,6 +39,9 @@ QUESTIONS = {
 }
 
 
+db_upd = []  # (url, apply_type, source, ext_id) collected while fetching adverts
+
+
 def advert(row):
     source, ext_id, desc = row["source"], row["ext_id"], row["description"] or ""
     if source == "linkedin" and len(desc) < 200:
@@ -55,8 +58,13 @@ def advert(row):
             key = (Path.home() / ".config/job-bot/reed").read_text().strip()
             r = S.get(f"https://www.reed.co.uk/api/1.0/jobs/{ext_id}", auth=(key, ""), timeout=20)
             if r.ok:
-                d = BeautifulSoup(r.json().get("jobDescription", ""), "html.parser").get_text(" ", strip=True)
+                jd = r.json()
+                d = BeautifulSoup(jd.get("jobDescription", ""), "html.parser").get_text(" ", strip=True)
                 if len(d) > len(desc): desc = d[:6000]
+                ext = jd.get("externalUrl") or ""
+                kind = next((k for k in ("greenhouse", "lever", "ashby", "workable", "smartrecruiters") if k in ext), None)
+                row_upd = (ext or jd.get("jobUrl"), kind or "reed", row["source"], ext_id)
+                db_upd.append(row_upd)
         except Exception: pass
     if source == "adzuna" and len(desc) < 1200 and row["url"]:
         try:
@@ -91,6 +99,8 @@ def main():
     total = 0.0
     for i, row in enumerate(rows, 1):
         desc = advert(row)
+        while db_upd:
+            u = db_upd.pop(); db.execute("update jobs set url=?, apply_type=? where source=? and ext_id=?", u)
         if desc and desc != (row["description"] or ""):
             db.execute("update jobs set description=? where source=? and ext_id=?", (desc, row["source"], row["ext_id"]))
         try:

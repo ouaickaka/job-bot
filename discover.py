@@ -55,7 +55,7 @@ def reed():
     for kw in SEARCH["keywords"]:
         for params in ({"keywords": kw, "locationName": "Wolverhampton", "distanceFromLocation": 40},
                        {"keywords": kw + " remote"}):
-            r = S.get("https://www.reed.co.uk/api/1.0/search", params={**params, "resultsToTake": 100}, auth=(key, ""), timeout=30)
+            r = S.get("https://www.reed.co.uk/api/1.0/search", params={**params, "resultsToTake": 100, "minimumSalary": SEARCH["min_salary_gbp"], "graduate": "false"}, auth=(key, ""), timeout=30)
             if not r.ok: log("reed", kw, r.status_code); continue
             for j in r.json().get("results", []):
                 try: posted = dt.datetime.strptime(j.get("date", ""), "%d/%m/%Y").replace(tzinfo=dt.timezone.utc)
@@ -67,6 +67,30 @@ def reed():
                     posted=posted.isoformat() if posted else None, description=html.unescape(j.get("jobDescription", "")), apply_type="external")
             time.sleep(0.4)
     log("reed:", len(out)); return list(out.values())
+
+
+def jooble():
+    """Jooble REST API (search only; 100 requests/day on the free key, this uses ~22)."""
+    f = SECRETS / "jooble"
+    if not f.exists():
+        log("jooble: skipped (no ~/.config/job-bot/jooble)"); return []
+    key = f.read_text().strip(); out = {}
+    since = (NOW - dt.timedelta(days=SEARCH["max_age_days"])).strftime("%Y-%m-%d")
+    for kw in SEARCH["keywords"]:
+        for loc, radius, extra in (("Wolverhampton, United Kingdom", "40", ""), ("United Kingdom", None, " remote")):
+            body = {"keywords": kw + extra, "location": loc, "datecreatedfrom": since, "page": "1"}
+            if radius: body["radius"] = radius
+            r = S.post(f"https://jooble.org/api/{key}", json=body, timeout=30)
+            if not r.ok: log("jooble", kw, r.status_code); continue
+            for j in r.json().get("jobs", []):
+                if re.search(r",\s*(AL|USA|US|United States)\b", j.get("location", "")): continue
+                jid = str(j.get("id"))
+                out[jid] = dict(source="jooble", ext_id=jid, title=html.unescape(j.get("title", "")), company=j.get("company", ""),
+                                location=j.get("location", "") + (" (Remote)" if "remote" in (j.get("title", "") + j.get("snippet", "") + j.get("type", "")).lower() else ""),
+                                url=j.get("link"), salary_text=j.get("salary", ""), posted=j.get("updated"),
+                                description=html.unescape(re.sub("<[^>]+>", " ", j.get("snippet", ""))), apply_type="external")
+            time.sleep(0.4)
+    log("jooble:", len(out)); return list(out.values())
 
 
 def ats_boards():
@@ -183,7 +207,7 @@ def evaluate(j):
     if not (remote or local or (SEARCH.get("allow_uk_hybrid") and hybrid and uk)):
         # Adzuna and company boards often give just a city ("London") with no remote/hybrid info:
         # keep UK ones for Jev to judge from the full advert instead of dropping them.
-        if not (j["source"] in ("adzuna", "reed", "greenhouse", "lever", "ashby") and (uk or j["source"] in ("adzuna", "reed"))):
+        if not (j["source"] in ("adzuna", "reed", "jooble", "greenhouse", "lever", "ashby") and (uk or j["source"] in ("adzuna", "reed", "jooble"))):
             return None, "location"
         j["needs_location_check"] = True
     lo, hi = (j.get("salary_min"), j.get("salary_max")) if j.get("salary_min") else money(j.get("salary_text") or j.get("description", "")[:600])
@@ -217,8 +241,8 @@ def main():
     if "--rescore" in sys.argv: jobs = rescore(db)
     elif "--only" in sys.argv:
         which = sys.argv[sys.argv.index("--only") + 1].split(",")
-        jobs = sum([{"adzuna": adzuna, "reed": reed, "ats": ats_boards, "linkedin": linkedin_public}[w]() for w in which], [])
-    else: jobs = adzuna() + reed() + ats_boards() + linkedin_public()
+        jobs = sum([{"adzuna": adzuna, "reed": reed, "jooble": jooble, "ats": ats_boards, "linkedin": linkedin_public}[w]() for w in which], [])
+    else: jobs = adzuna() + reed() + jooble() + ats_boards() + linkedin_public()
     new = 0; keep = []
     for j in jobs:
         score, why = evaluate(j)
