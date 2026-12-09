@@ -11,7 +11,7 @@ from datetime import date
 
 from jobbot.clients import steps
 from jobbot.contracts import JobBotError
-from jobbot.managers import ops_manager, search_manager, tracking_manager
+from jobbot.managers import apply_manager, ops_manager, query_manager, search_manager, tracking_manager
 from jobbot.utilities import config, http
 from jobbot.utilities.logging import configure
 
@@ -52,6 +52,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     commands.add_parser("migrate-legacy", help="convert a pre-medallion data/jobs.db into the warehouse (read-only on the old file)")
+
+    apply = commands.add_parser("apply", help="fill application forms (dry run, the default) or submit them through a route")
+    mode = apply.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="fill each form and save a screenshot; never submit (the default)")
+    mode.add_argument(
+        "--submit", action="store_true", help="submit each application that passes every gate (caps, kill switch, no repeats)"
+    )
+    apply.add_argument("--route", metavar="R", help="only the jobs this route can apply to")
+    apply.add_argument("--job", metavar="ID", help="one job, as source:ext_id (default: today's picks)")
+    apply.add_argument("--check-routes", action="store_true", help="one dry run per route on one shortlisted job: PASS or FAIL per route")
+    apply.add_argument("--login", metavar="ROUTE", help="run a route's login step, for routes that keep a session")
 
     prune = commands.add_parser("prune", help="delete bronze payloads older than N days (linked emails and attachments are kept)")
     prune.add_argument("--days", type=int, default=None,
@@ -100,11 +111,59 @@ def _dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     elif args.command == "prune":
         report = ops_manager.prune_bronze(args.days)
         log.info("prune: %s", report)
+    elif args.command == "apply":
+        return _apply(parser, args)
     elif args.command == "mcp":
         from jobbot.clients import mcp_server
 
         mcp_server.serve(http=args.http, port=args.port)
     return 0
+
+
+def _apply(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
+    """Dry run by default. Exit 1 when a run failed (or a route check failed), 0 otherwise. needs_review is not a failure."""
+    if args.login and (args.check_routes or args.submit or args.dry_run or args.job or args.route):
+        parser.error("--login runs on its own")
+    if args.check_routes and (args.submit or args.dry_run or args.job or args.route):
+        parser.error("--check-routes runs its own dry runs; give it no other apply option")
+    if args.login:
+        apply_manager.login(args.login)
+        log.info("login step for %s finished", args.login)
+        return 0
+    if args.check_routes:
+        rows = apply_manager.check_routes()
+        _print_checks(rows)
+        return 0 if all(row.result == "PASS" for row in rows) else 1
+    keys = [query_manager.key_from_id(args.job)] if args.job else None
+    if args.submit:
+        runs = apply_manager.submit(keys, route=args.route)
+    else:
+        runs = apply_manager.dry_run(keys, route=args.route)
+    _print_runs(runs)
+    return 1 if any(run.status == "failed" for run in runs) else 0
+
+
+def _print_runs(runs) -> None:
+    if not runs:
+        print("no jobs to apply to: today's picks are empty for this route, or no --job was given and no plan exists")
+        return
+    print(f"{'job':<26} {'route':<12} {'status':<13} {'answered':>8} {'blank':>5}  note")
+    for run in runs:
+        job = f"{run.job_key[0]}:{run.job_key[1]}"
+        note = run.error or (f"screenshot {run.screenshots[0]}" if run.screenshots else "")
+        print(f"{job:<26} {run.route:<12} {run.status:<13} {len(run.answers):>8} {len(run.unresolved):>5}  {note}")
+        if run.unresolved:
+            print(f"{'':<26} blank: {'; '.join(question.label[:60] for question in run.unresolved)}")
+
+
+def _print_checks(rows) -> None:
+    if not rows:
+        print("no route adapters are registered yet, so every advert is applied to by hand (status manual)")
+        return
+    print("route | job | questions | answered | unresolved | screenshot | result | note")
+    for row in rows:
+        cells = (row.route, row.job_id, row.questions, row.answered, row.unresolved, row.screenshot, row.result, row.note)
+        print(" | ".join(str(cell) for cell in cells))
 
 
 def _sources(parser: argparse.ArgumentParser, value: str | None) -> list[str] | None:
