@@ -19,6 +19,7 @@ EXPECTED_TOOLS = {
     "jobs_tailor_cv",
     "jobs_run",
     "jobs_record",
+    "jobs_apply",
     "jobs_report_problem",
 }
 READ_TOOLS = {"jobs_search", "jobs_get", "jobs_today", "jobs_applications", "jobs_insights"}
@@ -32,7 +33,7 @@ def run_scenario(scenario):
     anyio.run(main)
 
 
-def test_nine_tools_with_output_schemas_and_accurate_annotations(data_dir):
+def test_ten_tools_with_output_schemas_and_accurate_annotations(data_dir):
     tools = {t.name: t for t in anyio.run(mcp_server.mcp.list_tools)}
     assert set(tools) == EXPECTED_TOOLS
     for name, tool in tools.items():

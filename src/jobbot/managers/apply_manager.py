@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from jobbot.contracts import Answer, ApplicationRun, FormQuestion, JobBotError, StoredJob, is_applied
-from jobbot.engines import application_engine, selection_engine
+from jobbot.engines import application_engine, disclosure_engine, selection_engine
 from jobbot.resource_access import application_access, decision_access, job_store
 from jobbot.utilities import config
 
@@ -33,6 +33,7 @@ DRY_RUN = "dry_run"
 SUBMIT = "submit"
 FORM_SCREENSHOT = "form.png"
 DIRECT_POOL = "direct"  # the pool an application gets when it was not one of today's picks
+TITLE_CHARS, LABEL_CHARS, VALUE_CHARS, ERROR_CHARS = 120, 200, 600, 300  # bounds for what a client may show
 
 Clock = Callable[[], datetime]
 
@@ -61,6 +62,11 @@ class _Context:
 
 def _store(store: job_store.JobStore | None) -> job_store.JobStore:
     return store if store is not None else job_store.JobStore()
+
+
+def _models(decisions):
+    """The model module, looked up when the call is made so a test can put a fake in its place."""
+    return decisions if decisions is not None else decision_access
 
 
 def _bank() -> dict[str, Any]:
@@ -257,12 +263,12 @@ def dry_run(
     *,
     route: str | None = None,
     store: job_store.JobStore | None = None,
-    decisions=decision_access,
+    decisions=None,
     clock: Clock = datetime.now,
 ) -> list[ApplicationRun]:
     """Fill each application form and save a screenshot. Never submits. job_keys None means today's picks."""
     db = _store(store)
-    ctx = _Context(db, decisions, clock, clock().date().isoformat())
+    ctx = _Context(db, _models(decisions), clock, clock().date().isoformat())
     jobs = _targets(db, job_keys, ctx.today, route)
     return [_run_one(job, mode=DRY_RUN, ctx=ctx, applied_today=[]) for job in jobs]
 
@@ -273,7 +279,7 @@ def submit(
     route: str | None = None,
     expect: dict[tuple[str, str], str] | None = None,
     store: job_store.JobStore | None = None,
-    decisions=decision_access,
+    decisions=None,
     clock: Clock = datetime.now,
     sleep: Callable[[float], None] = time.sleep,
     jitter: Callable[[], float] = _jitter,
@@ -281,7 +287,7 @@ def submit(
     """Fill and submit each application that passes the gates. `expect` maps a job key to the fingerprint the user reviewed:
     a job whose answers now differ is not sent. Waits a random 30 to 120 seconds before each submission after the first."""
     db = _store(store)
-    ctx = _Context(db, decisions, clock, clock().date().isoformat())
+    ctx = _Context(db, _models(decisions), clock, clock().date().isoformat())
     jobs = _targets(db, job_keys, ctx.today, route)
     applied_today = db.applications_applied_on(ctx.today)
     submitted = [0]
@@ -349,13 +355,13 @@ def _check_row(route: str, job: StoredJob, run: ApplicationRun) -> RouteCheck:
 def check_routes(
     *,
     store: job_store.JobStore | None = None,
-    decisions=decision_access,
+    decisions=None,
     clock: Clock = datetime.now,
 ) -> list[RouteCheck]:
     """One dry run per registered route, on one job of that route. PASS: the form opened, its questions were read, the
     required ones are answered (free-text ones may still be pending) and the submit button was found. Never submits."""
     db = _store(store)
-    ctx = _Context(db, decisions, clock, clock().date().isoformat())
+    ctx = _Context(db, _models(decisions), clock, clock().date().isoformat())
     rows = []
     for adapter in application_access.routes():
         job = _job_for_route(db, adapter.name)
@@ -391,7 +397,53 @@ def check_submit_allowed(key: tuple[str, str], *, store: job_store.JobStore | No
     job = db.find_job(key)
     if job is None:
         raise JobBotError(f"no job with id {key[0]}:{key[1]}; use jobs_search to find valid ids")
-    ctx = _Context(db, decision_access, clock, clock().date().isoformat())
+    ctx = _Context(db, _models(None), clock, clock().date().isoformat())
     reason = _refusal(ctx, job, db.applications_applied_on(ctx.today))
     if reason:
         raise JobBotError(reason)
+
+
+def view_of(record: dict[str, Any]) -> dict[str, Any]:
+    """What a client may show of one recorded run: contact details redacted, third-party text cleaned and bounded, and
+    paths kept under data/. Form labels and advert titles are third-party text, so they are cleaned like any other."""
+    labels = {question["id"]: question["label"] for question in record["questions"]}
+    evidence = record.get("evidence") or {}
+    return {
+        "job_id": record["job"],
+        "route": record["route"],
+        "status": record["status"],
+        "mode": record["mode"],
+        "title": _text(record["title"], TITLE_CHARS),
+        "company": _text(record["company"], TITLE_CHARS),
+        "questions": len(record["questions"]),
+        "answers": [
+            {
+                "label": _text(labels.get(answer["question_id"], ""), LABEL_CHARS),
+                "value": _text(answer["value"], VALUE_CHARS),
+                "source": answer["source"],
+                "confidence": answer["confidence"],
+            }
+            for answer in record["answers"]
+        ],
+        "blank": [{"label": _text(question["label"], LABEL_CHARS), "required": question["required"]} for question in record["unresolved"]],
+        "cv_pdf": _under_data(record["cv_path"]),
+        "screenshot": _under_data(record["screenshots"][0]) if record["screenshots"] else None,
+        "submitted": record["status"] == "submitted",
+        "evidence": _under_data(evidence.get("file")),
+        "error": _text(record["error"], ERROR_CHARS) if record["error"] else None,
+    }
+
+
+def _text(value: str, limit: int) -> str:
+    text, _truncated = disclosure_engine.clean_text(value, limit)
+    return text
+
+
+def _under_data(path: str | None) -> str | None:
+    """A path relative to data/ when it is there; a file that lives elsewhere (the base CV) is shown by name only."""
+    if not path:
+        return None
+    try:
+        return str(Path(path).relative_to(config.DATA_DIR))
+    except ValueError:
+        return Path(path).name
