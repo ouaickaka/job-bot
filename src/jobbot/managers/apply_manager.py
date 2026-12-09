@@ -14,6 +14,7 @@ does), so what the user approved is what is sent.
 
 from __future__ import annotations
 
+import json
 import logging
 import random
 import time
@@ -183,7 +184,7 @@ def _submit(adapter: Any, run: ApplicationRun, job: StoredJob, ctx: _Context, ap
     """The one place a submit click happens. The marker is written first and removed only once the result is recorded."""
     key = job.key
     application_access.write_submitting(key, {"at": ctx.clock().isoformat(timespec="seconds"), "route": adapter.name})
-    evidence = dict(adapter.submit())
+    evidence = json.loads(json.dumps(dict(adapter.submit()), default=str))  # plain data, so the record can always be written
     path = application_access.write_evidence(key, evidence)
     run.evidence = {**evidence, "file": str(path)}
     ctx.db.record_submission(

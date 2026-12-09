@@ -607,7 +607,7 @@ async def jobs_apply(
         if not _approved(approval):
             raise _refusal(approval)
         record = apply_manager.review_for(key)
-        if record is None:
+        if record is None or record["mode"] != "dry_run" or record["status"] != "filled":
             raise JobBotError(f"no reviewed dry run for {job_id}; run jobs_apply(mode='dry_run') first")
         expected = record["fingerprint"]
         await anyio.to_thread.run_sync(lambda: apply_manager.submit([key], expect={key: expected}))

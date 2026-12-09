@@ -113,7 +113,7 @@ def write_run(job_key: tuple[str, str], record: dict[str, Any], *, source: str) 
     """Save the latest run for this job and keep every run in bronze. `source` is the route name (or 'manual')."""
     folder = folder_for(job_key)
     path = folder / RUN_FILE
-    path.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n")
+    path.write_text(json.dumps(record, indent=2, ensure_ascii=False, default=str) + "\n")
     raw_store.record(
         APPLICATION_KIND,
         source,
@@ -130,7 +130,7 @@ def read_run(job_key: tuple[str, str]) -> dict[str, Any] | None:
 
 
 def write_submitting(job_key: tuple[str, str], record: dict[str, Any]) -> None:
-    (folder_for(job_key) / SUBMITTING_FILE).write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n")
+    (folder_for(job_key) / SUBMITTING_FILE).write_text(json.dumps(record, indent=2, ensure_ascii=False, default=str) + "\n")
 
 
 def submission_in_progress(job_key: tuple[str, str]) -> bool:

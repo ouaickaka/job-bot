@@ -354,3 +354,14 @@ def test_the_view_a_client_sees_redacts_contacts_bounds_text_and_keeps_paths_und
     assert "hr@acme.test" not in answer["label"] and "[redacted]" in answer["label"]
     assert view["screenshot"] == "applications/reed-90/form.png"  # under data/: relative
     assert view["cv_pdf"] == cv.name  # the base CV lives outside data/: shown by name only
+
+
+def test_evidence_that_is_not_plain_json_is_still_recorded(store, monkeypatch, cv, sleeps):
+    from datetime import date
+
+    routes(monkeypatch, FakeRoute(questions=FORM, evidence={"reference": "R-7", "when": date(2026, 5, 10)}))
+    add_job(store, "95")
+    (run,) = run_submit(store, FakeModel(), sleeps, ("reed", "95"))
+    assert run.status == "submitted"
+    assert json.loads(config.applications_dir().joinpath("reed-95", "evidence.json").read_text())["when"] == "2026-05-10"
+    assert json.loads(config.applications_dir().joinpath("reed-95", "run.json").read_text())["status"] == "submitted"
