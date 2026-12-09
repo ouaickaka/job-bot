@@ -51,6 +51,17 @@ OPTION_WAIT_MS = 1500  # a list that opens on a click, or on typing, is given th
 # Typeahead picks: a location typeahead holds the bank's place of work, so the preferred words are the ones it is most likely to show.
 TYPEAHEAD_PREFERENCES = ("Wolverhampton", "West Midlands", "United Kingdom")
 
+# What a combobox shows: its own value and the text of the widget box around it. The box is the outermost ancestor (up to
+# five levels) that still holds only this one field, so a neighbouring question's text is never read as this one's.
+SHOWN_TEXT = r"""(element) => {
+  let box = element.parentElement, best = box;
+  for (let depth = 0; box && depth < 5; depth += 1, box = box.parentElement) {
+    if (box.querySelectorAll('input:not([aria-hidden="true"]), select, textarea').length > 1) break;
+    best = box;
+  }
+  return (element.value || '') + ' ' + (best ? best.innerText : '');
+}"""
+
 READ_FIELDS = r"""(root) => {
   const scope = root || document;
   const FIELD = 'input, select, textarea';
@@ -547,14 +558,24 @@ class Form:
 
     # --- comboboxes: react-select style (options read by opening) and typeahead (options found by typing) ---
 
+    def _option_roots(self) -> list[Any]:
+        """Where an open list may be: inside the form, or (a list drawn in a portal, as Ashby does) anywhere on its page."""
+        page = getattr(self.scope, "page", None)
+        return [self.scope] + ([page] if page is not None and page is not self.scope else [])
+
     def _visible_options(self) -> list[Locator]:
-        found = self.scope.locator(OPTION)
-        return [found.nth(position) for position in range(found.count()) if found.nth(position).is_visible()]
+        for root in self._option_roots():
+            found = root.locator(OPTION)
+            shown = [found.nth(position) for position in range(found.count()) if found.nth(position).is_visible()]
+            if shown:
+                return shown
+        return []
 
     def _wait_for_options(self) -> list[Locator]:
         """The visible options, waiting briefly for a list that is still opening. Empty when none appear."""
+        root = self._option_roots()[-1]
         with contextlib.suppress(PlaywrightTimeout):
-            self.scope.locator(OPTION).first.wait_for(state="visible", timeout=OPTION_WAIT_MS)
+            root.locator(OPTION).first.wait_for(state="visible", timeout=OPTION_WAIT_MS)
         return self._visible_options()
 
     def _read_options(self, control: Control) -> list[str]:
@@ -574,10 +595,7 @@ class Form:
 
     def _shows(self, field: Locator, text: str) -> bool:
         """Whether the widget now shows `text`: its input value, or the visible text of its container."""
-        shown = field.evaluate(
-            'element => { const box = element.closest(\'[class*="select" i], [class*="combobox" i], [class*="container" i]\')'
-            " || element.parentElement; return (element.value || '') + ' ' + (box ? box.innerText : ''); }"
-        )
+        shown = field.evaluate(SHOWN_TEXT)
         return _loose(text) in _loose(shown)
 
     def _fill_combobox(self, control: Control, value: str) -> bool:
