@@ -1,0 +1,497 @@
+"""Browser helpers for the apply routes (Playwright's sync API). Only this package imports playwright.
+
+What every route shares: a browser session (headless for an apply run, or a persistent profile in data/browser/<route>/ for a
+route that keeps a login), a reader that turns the fields of a form into FormQuestion, a filler keyed by question id, a
+full-page screenshot and the submit button lookup. A route module says where its form is, which buttons move it on and
+which button submits it, and nothing else.
+
+Nothing here submits. FormRoute.submit() is called by the apply manager alone, after its gates pass.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import re
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.parse import ParseResult, urlparse, urlunparse
+
+from playwright.sync_api import Locator, Page, sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+from jobbot.contracts import Answer, FormQuestion, JobBotError, StoredJob
+from jobbot.utilities import config
+
+log = logging.getLogger(__name__)
+
+VIEWPORT = {"width": 1280, "height": 900}
+LOCALE = "en-GB"
+TIMEZONE = "Europe/London"
+# A desktop Chrome user agent without "HeadlessChrome". The Chromium that Playwright 1.65.3 bundles is 159.
+USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+ACTION_TIMEOUT_MS = 15_000
+NAVIGATION_TIMEOUT_MS = 30_000
+SETTLE_MS = 500  # a pause after a click, for a page that changes in place
+SETTLE_NETWORK_MS = 5_000
+LOGIN_TIMEOUT_MS = 10 * 60 * 1000  # a person signs in by hand: ten minutes
+FIELD_SELECTOR = "input, select, textarea"
+MAX_LABEL = 300
+MAX_CANDIDATES = 5
+EVIDENCE_TEXT = 600
+INSTALL_HINT = "Chromium is not installed for Playwright: run `uv run playwright install chromium` in the project"
+
+# Runs in the browser, once per read. `root` is the form element (a Locator scope) or undefined (a page or frame).
+# It returns every visible field in document order; the index is the field's position in querySelectorAll, which is the
+# position Playwright's locator("input, select, textarea").nth() uses too.
+READ_FIELDS = r"""(root) => {
+  const scope = root || document;
+  const FIELD = 'input, select, textarea';
+  const clean = (text) => (text || '').replace(/\s+/g, ' ').trim();
+  const textOf = (node) => {
+    if (!node) return '';
+    const copy = node.cloneNode(true);
+    copy.querySelectorAll('input, select, textarea, option, script, style').forEach((n) => n.remove());
+    return clean(copy.textContent);
+  };
+  const labelledBy = (el) => (el.getAttribute('aria-labelledby') || '')
+    .split(/\s+/).filter(Boolean).map((id) => textOf(document.getElementById(id))).join(' ').trim();
+  const ownLabel = (el) => {
+    const named = labelledBy(el) || clean(el.getAttribute('aria-label'));
+    if (named) return named;
+    if (el.id) {
+      const label = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+      if (label) return textOf(label);
+    }
+    const wrapper = el.closest('label');
+    return wrapper ? textOf(wrapper) : '';
+  };
+  const groupOf = (el) => {
+    const legend = el.closest('fieldset') && el.closest('fieldset').querySelector('legend');
+    if (legend) return textOf(legend);
+    const group = el.closest('[role="radiogroup"], [role="group"]');
+    return group ? (labelledBy(group) || clean(group.getAttribute('aria-label'))) : '';
+  };
+  // A question label that sits beside the field rather than on it (a div above the options, say). The nearest label that
+  // comes before the field, in the nearest container that has one.
+  const nearbyOf = (el) => {
+    let box = el.parentElement;
+    for (let depth = 0; box && depth < 3; depth += 1, box = box.parentElement) {
+      let found = '';
+      for (const cand of box.querySelectorAll('label, legend, h1, h2, h3, h4, [class*="label"]')) {
+        if (cand.contains(el) || cand.querySelector(FIELD)) continue;
+        if (!(cand.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+        found = textOf(cand) || found;
+      }
+      if (found) return found;
+    }
+    return '';
+  };
+  const skip = new Set(['hidden', 'submit', 'button', 'reset', 'image']);
+  const out = [];
+  Array.from(scope.querySelectorAll(FIELD)).forEach((el, i) => {
+    const tag = el.tagName.toLowerCase();
+    const type = tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : tag;
+    if (skip.has(type) || el.disabled) return;
+    // A visually hidden file input (the page shows an 'Upload' button instead) still counts when its own container is drawn.
+    // A file input inside a hidden step does not: its container is not drawn either.
+    const drawn = (node) => node.getClientRects().length > 0;
+    if (!drawn(el) && !(type === 'file' && el.parentElement && drawn(el.parentElement))) return;
+    const own = ownLabel(el);
+    const group = groupOf(el);
+    const nearby = nearbyOf(el);
+    let filled;
+    if (type === 'checkbox' || type === 'radio') filled = el.checked;
+    else if (type === 'file') filled = el.files.length > 0;
+    else if (tag === 'select') filled = el.selectedIndex >= 0 && el.options[el.selectedIndex].value !== '';
+    else filled = el.value.trim() !== '';
+    out.push({
+      i, tag, type, role: el.getAttribute('role') || '', name: el.getAttribute('name') || '', id: el.id || '',
+      value: el.value || '', label: own, group, nearby, filled,
+      required: el.required || el.getAttribute('aria-required') === 'true' || /[*\u2731]/.test([own, group, nearby].join(' ')),
+      options: tag === 'select' ? Array.from(el.options).filter((o) => o.value !== '' && !o.disabled).map((o) => clean(o.textContent)) : [],
+    });
+  });
+  return out;
+}"""
+
+
+# --- the browser session ---------------------------------------------------------------------------
+
+
+def profile_dir(route: str) -> Path:
+    """The persistent profile of a route that keeps a login: data/browser/<route>/. Resolved at call time."""
+    return config.DATA_DIR / "browser" / route
+
+
+class Session:
+    """One browser for one route. persistent=True keeps cookies and sign-ins in the route's profile folder."""
+
+    def __init__(self, route: str, *, persistent: bool, headless: bool = True) -> None:
+        self.route = route
+        self.persistent = persistent
+        self.headless = headless
+        self.page: Page | None = None
+        self._playwright: Any = None
+        self._browser: Any = None
+        self._context: Any = None
+
+    def start(self) -> Page:
+        options = {"headless": self.headless, "locale": LOCALE, "timezone_id": TIMEZONE, "viewport": VIEWPORT, "user_agent": USER_AGENT}
+        try:
+            self._playwright = sync_playwright().start()
+            if self.persistent:
+                folder = profile_dir(self.route)
+                folder.mkdir(parents=True, exist_ok=True)
+                self._context = self._playwright.chromium.launch_persistent_context(str(folder), **options)
+            else:
+                self._browser = self._playwright.chromium.launch(headless=self.headless)
+                self._context = self._browser.new_context(**{key: value for key, value in options.items() if key != "headless"})
+        except Exception as exc:
+            self.close()
+            raise JobBotError(f"{self.route}: the browser did not start ({INSTALL_HINT}): {str(exc).splitlines()[0][:200]}") from exc
+        self._context.set_default_timeout(ACTION_TIMEOUT_MS)
+        self._context.set_default_navigation_timeout(NAVIGATION_TIMEOUT_MS)
+        self.page = self._context.pages[0] if self._context.pages else self._context.new_page()
+        return self.page
+
+    def close(self) -> None:
+        """Close the window and the browser. Safe to call twice, and after a failed start."""
+        for closing in (self._context, self._browser):
+            if closing is not None:
+                with contextlib.suppress(Exception):
+                    closing.close()
+        if self._playwright is not None:
+            with contextlib.suppress(Exception):
+                self._playwright.stop()
+        self.page = self._context = self._browser = self._playwright = None
+
+
+def settle(page: Page) -> None:
+    """Wait for the page to go quiet after a navigation or a click. A page that never goes quiet is not an error here."""
+    with contextlib.suppress(PlaywrightTimeout):
+        page.wait_for_load_state("networkidle", timeout=SETTLE_NETWORK_MS)
+    page.wait_for_timeout(SETTLE_MS)
+
+
+def screenshot_page(page: Page, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    page.screenshot(path=str(path), full_page=True)
+
+
+def page_evidence(page: Page) -> dict[str, Any]:
+    """What the page says after a submit: its address, title and the start of its text. Plain data for the run record."""
+    try:
+        text = page.inner_text("body", timeout=ACTION_TIMEOUT_MS)
+    except PlaywrightTimeout:
+        text = ""
+    return {"url": page.url, "title": page.title()[:200], "text": " ".join(text.split())[:EVIDENCE_TEXT]}
+
+
+def sign_in(route: str, start_url: str, done: Callable[[str], bool], *, headless: bool = False) -> None:
+    """Open the site's sign-in page in a visible browser and wait until `done(url)` holds. The owner signs in by hand, once."""
+    session = Session(route, persistent=True, headless=headless)
+    try:
+        page = session.start()
+        page.goto(start_url, wait_until="domcontentloaded")
+        page.wait_for_url(done, timeout=LOGIN_TIMEOUT_MS)
+    except PlaywrightTimeout as exc:
+        raise JobBotError(f"{route}: sign-in was not finished within ten minutes; run `jobbot apply --login {route}` again") from exc
+    except JobBotError:
+        raise
+    except Exception as exc:
+        raise JobBotError(f"{route}: the sign-in window closed before sign-in finished ({type(exc).__name__})") from exc
+    finally:
+        session.close()
+
+
+# --- finding things on a page ----------------------------------------------------------------------
+
+
+def host_is(url: str, hosts: Iterable[str]) -> bool:
+    """True when the URL's host is one of `hosts` or a subdomain of one. Matched on the host only, never on a substring."""
+    host = (urlparse(url).hostname or "").lower()
+    return any(host == name or host.endswith("." + name) for name in hosts)
+
+
+def with_path_suffix(url: str, segment: str) -> str:
+    """The URL with `segment` appended to its path (a trailing slash in `segment` is kept), unless the path already ends there."""
+    parts: ParseResult = urlparse(url)
+    path = parts.path.rstrip("/")
+    if path.split("/")[-1] == segment.strip("/"):
+        return url
+    return urlunparse(parts._replace(path=f"{path}/{segment}"))
+
+
+def name_pattern(names: Iterable[str]) -> re.Pattern[str]:
+    """An accessible name matched whole and without case. Each name is a regular expression fragment."""
+    return re.compile("^(?:" + "|".join(names) + ")$", re.IGNORECASE)
+
+
+def visible_control(scope: Any, names: Iterable[str], roles: Iterable[str] = ("button",)) -> Locator | None:
+    """The first visible button (or link, for roles that include it) whose name matches, or None."""
+    pattern = name_pattern(names)
+    for role in roles:
+        found = scope.get_by_role(role, name=pattern)
+        for index in range(min(found.count(), MAX_CANDIDATES)):
+            if found.nth(index).is_visible():
+                return found.nth(index)
+    return None
+
+
+def refuse_if_signed_out(route: str, url: str, marks: Iterable[str]) -> None:
+    """Raise when the page we landed on is a sign-in page (its path holds one of `marks`), with the one command that fixes it."""
+    path = urlparse(url).path
+    if any(mark in path for mark in marks):
+        raise JobBotError(f"{route}: the site asks for a sign-in: run `jobbot apply --login {route}` once, then retry")
+
+
+def narrowed(root: Any, selector: str) -> Any:
+    """The first element matching `selector` inside `root`, or `root` itself when there is none yet."""
+    found = root.locator(selector)
+    return found.first if found.count() else root
+
+
+# --- reading and filling a form --------------------------------------------------------------------
+
+_TRAILING_MARK = re.compile(r"\s*(\*|\u2731|\(required\)|\(optional\))\s*$", re.IGNORECASE)
+
+
+def clean_label(text: str | None) -> str:
+    """A question as a person reads it: white space collapsed, a trailing required mark removed, bounded."""
+    label = " ".join((text or "").split())
+    previous = None
+    while label != previous:
+        previous, label = label, _TRAILING_MARK.sub("", label).strip()
+    return label[:MAX_LABEL]
+
+
+def _loose(text: str) -> str:
+    return " ".join(text.strip().lower().split()).rstrip(".")
+
+
+def kind_of(field: dict[str, Any]) -> str:
+    """The FormQuestion kind of one raw field. A combobox widget lists its options only when it is open, so it reads as a
+    select with no options: the engine leaves it for a person rather than typing into it."""
+    if field["tag"] == "select":
+        return "select"
+    if field["tag"] == "textarea":
+        return "textarea"
+    if field["role"] == "combobox":
+        return "select"
+    if field["type"] == "file":
+        return "file"
+    if field["type"] in ("radio", "checkbox", "number", "date"):
+        return field["type"]
+    return "text"
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:60]
+
+
+@dataclass
+class Control:
+    """One question on the page and the field(s) that answer it. `indices` are the positions of those fields in the scope."""
+
+    question: FormQuestion
+    indices: list[int]
+    filled: bool = False
+
+
+def group_controls(fields: list[dict[str, Any]]) -> list[Control]:
+    """Pure: raw fields (from READ_FIELDS) grouped into questions. Radio buttons and checkboxes sharing a name are one question."""
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for field in fields:
+        if field["type"] in ("radio", "checkbox") and field["name"]:
+            key = f"{field['type']}:{field['name']}"
+        else:
+            key = f"field:{field['i']}"
+        groups.setdefault(key, []).append(field)
+    taken: set[str] = set()
+    controls = []
+    for members in groups.values():
+        question = _question(members, taken)
+        controls.append(Control(question, [member["i"] for member in members], any(member["filled"] for member in members)))
+    return controls
+
+
+def _question(members: list[dict[str, Any]], taken: set[str]) -> FormQuestion:
+    first = members[0]
+    kind = kind_of(first)
+    grouped = kind == "radio" or (kind == "checkbox" and len(members) > 1)
+    options: list[str] = []
+    if kind == "select":
+        options = [clean_label(option) for option in first["options"]]
+    elif grouped:
+        options = [clean_label(member["label"] or member["value"]) for member in members]
+    order = (first["group"], first["nearby"], first["label"]) if grouped else (first["label"], first["nearby"], first["group"])
+    asked = next((text for text in order if text), "")
+    label = clean_label(asked or first["name"] or first["id"] or "question")
+    base = first["name"] or first["id"] or _slug(label if asked else "") or f"field-{first['i']}"
+    question_id, number = base, 2
+    while question_id in taken:  # two fields may share a name: keep the id unique within the form
+        question_id, number = f"{base}-{number}", number + 1
+    taken.add(question_id)
+    return FormQuestion(question_id, label, kind, options, any(member["required"] for member in members))
+
+
+def _option_position(question: FormQuestion, value: str) -> int:
+    for position, option in enumerate(question.options):
+        if _loose(option) == _loose(value):
+            return position
+    raise JobBotError(f"{question.label[:80]!r}: {value!r} is not one of the form's options")
+
+
+def _truthy(value: str) -> bool:
+    return _loose(value) in ("yes", "true", "on", "1", "agree", "i agree")
+
+
+class Form:
+    """The fields of one form, or one step of it. read() finds them; fill() types into them by question id."""
+
+    def __init__(self) -> None:
+        self.scope: Any = None
+        self.controls: dict[str, Control] = {}
+
+    def read(self, scope: Any) -> list[FormQuestion]:
+        """The questions in `scope` (a page, a frame or a form element), in document order."""
+        self.scope = scope
+        self.controls = {control.question.id: control for control in group_controls(scope.evaluate(READ_FIELDS))}
+        return [control.question for control in self.controls.values()]
+
+    def fill(self, answers: list[Answer], cv_path: Path | None) -> None:
+        """Put each answer into the field of its question. An answer for a question this form does not have is an error."""
+        for answer in answers:
+            control = self.controls.get(answer.question_id)
+            if control is None:
+                raise JobBotError(f"the form has no field for question {answer.question_id!r}")
+            if self._fill_one(control, answer.value, cv_path):
+                control.filled = True
+
+    def _field(self, index: int) -> Locator:
+        return self.scope.locator(FIELD_SELECTOR).nth(index)
+
+    def _fill_one(self, control: Control, value: str, cv_path: Path | None) -> bool:
+        question = control.question
+        if question.kind == "file":
+            if cv_path is None:
+                return False
+            self._field(control.indices[0]).set_input_files(str(cv_path))
+        elif question.kind in ("text", "textarea", "number", "date"):
+            self._field(control.indices[0]).fill(value)
+        elif question.kind == "select":
+            if not question.options:
+                raise JobBotError(f"{question.label[:80]!r}: this drop-down has no options the route can pick from")
+            position = _option_position(question, value)
+            self._field(control.indices[0]).select_option(label=question.options[position])
+        elif question.kind == "radio" or (question.kind == "checkbox" and question.options):
+            self._field(control.indices[_option_position(question, value)]).check()
+        elif question.kind == "checkbox":
+            if not _truthy(value):
+                return False
+            self._field(control.indices[0]).check()
+        return True
+
+
+# --- the route base class --------------------------------------------------------------------------
+
+
+class FormRoute:
+    """A route that drives one application form in Chromium. Subclasses set `name`, `hosts` and `submit_names`, and override
+    `navigate()`, `scope()`, `accepts()` or `leave()` where their flow differs.
+
+    The apply manager calls open, read_questions, fill, screenshot, submit_button_found, submit (after its gates) and close.
+    """
+
+    name = ""
+    hosts: tuple[str, ...] = ()
+    apply_types: tuple[str, ...] = ()
+    persistent = False  # True keeps the browser profile in data/browser/<name>/ (a route whose site needs a sign-in)
+    submit_names: tuple[str, ...] = ("Submit application",)  # regular expression fragments for the whole button name
+
+    def __init__(self, *, hosts: tuple[str, ...] | None = None) -> None:
+        if hosts is not None:
+            self.hosts = tuple(hosts)  # a test points a route at a local server through this
+        self.session: Session | None = None
+        self.form = Form()
+
+    # detection
+
+    def detect(self, url: str) -> bool:
+        return host_is(url, self.hosts) and self.accepts(urlparse(url))
+
+    def accepts(self, parts: ParseResult) -> bool:
+        """Path rules on top of the host: a job board serves more than its advert pages on the same host."""
+        return True
+
+    # the page
+
+    @property
+    def page(self) -> Page:
+        if self.session is None or self.session.page is None:
+            raise JobBotError(f"{self.name}: the browser is not open")
+        return self.session.page
+
+    def open(self, job: StoredJob) -> None:
+        self.session = Session(self.name, persistent=self.persistent)
+        self.session.start()
+        self.navigate(job.url or "")
+
+    def navigate(self, url: str) -> None:
+        """Go to the form. Routes override this to add the URL suffix or the click that opens the form."""
+        self.page.goto(url, wait_until="domcontentloaded")
+        settle(self.page)
+
+    def scope(self) -> Any:
+        """Where the form's fields are: the page, a frame or a form element. Routes narrow it when a page has other fields."""
+        return self.page
+
+    def read_questions(self) -> list[FormQuestion]:
+        return self.form.read(self.scope())
+
+    def fill(self, answers: list[Answer], cv_path: Path | None) -> None:
+        self.form.fill(answers, cv_path)
+        if self.submit_button() is None:
+            raise JobBotError(f"{self.name}: no submit button ({' / '.join(self.submit_names)}) on the form: nothing was sent")
+
+    def screenshot(self, path: Path) -> None:
+        screenshot_page(self.page, path)
+
+    # submitting
+
+    def submit_scope(self) -> Any:
+        return self.scope()
+
+    def submit_button(self) -> Locator | None:
+        return visible_control(self.submit_scope(), self.submit_names)
+
+    def submit_button_found(self) -> bool:
+        return self.submit_button() is not None
+
+    def submit(self) -> dict[str, Any]:
+        """Click the submit button once and return what the page says. Only the apply manager calls this, after its gates."""
+        button = self.submit_button()
+        if button is None:
+            raise JobBotError(f"{self.name}: no submit button on the form: nothing was sent")
+        button.click()
+        settle(self.page)
+        return page_evidence(self.page)
+
+    # closing
+
+    def leave(self) -> None:
+        """Back out of the form without sending it (a dialog to dismiss). The base route has nothing to back out of."""
+
+    def close(self) -> None:
+        try:
+            if self.session is not None and self.session.page is not None:
+                self.leave()
+        except Exception as exc:  # cleanup only: a dialog that will not close must not hide the run's result
+            log.debug("%s: leaving the form failed: %s", self.name, str(exc)[:120])
+        finally:
+            if self.session is not None:
+                self.session.close()
+                self.session = None
