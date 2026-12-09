@@ -33,6 +33,10 @@ exclude_title_words = [
     "junior", "graduate", "intern", "apprentice", "trainee", "data scientist", ".net", "java developer", "sales executive", "recruiter",
 ]
 
+# Storage. Bronze is the raw, append-only layer; `jobbot prune` deletes payloads older than this many days.
+[storage]
+bronze_retention_days = 90
+
 # Personal details and the truthful answer bank. Used by the future apply step; kept here as the single source of truth.
 [profile]
 name = "Kaka Patel"

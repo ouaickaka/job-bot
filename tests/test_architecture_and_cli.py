@@ -57,8 +57,12 @@ def test_layers_only_call_downward():
     assert _violations() == []
 
 
-def test_only_the_job_store_talks_to_sqlite():
-    offenders = [p.name for p in SRC.rglob("*.py") if "sqlite3" in set(_imports(p)) and p.name != "job_store.py"]
+# The two storage modules: the bronze manifest (raw_store) and the warehouse (job_store).
+SQLITE_MODULES = {"job_store.py", "raw_store.py"}
+
+
+def test_only_the_storage_modules_talk_to_sqlite():
+    offenders = [p.name for p in SRC.rglob("*.py") if "sqlite3" in set(_imports(p)) and p.name not in SQLITE_MODULES]
     assert offenders == []
 
 

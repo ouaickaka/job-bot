@@ -2,7 +2,8 @@
 
 Read-only by construction: the INBOX is selected readonly and messages are fetched with BODY.PEEK, so nothing is marked
 read, moved or deleted. Attachments are decoded only for messages the caller accepts, and only the parts it accepts.
-Which messages count as job mail is decided by the caller (reply_engine), not here.
+Which messages count as job mail is decided by the caller (reply_engine), not here. Each accepted message is archived
+as raw RFC822 in bronze before anything is decided about it; parse_raw() replays the same bytes for rebuild.
 """
 
 from __future__ import annotations
@@ -17,9 +18,10 @@ from email.message import Message
 from email.utils import parseaddr, parsedate_to_datetime
 
 from jobbot.contracts import Attachment, MailBatch, MailMessage
+from jobbot.resource_access import raw_store
 from jobbot.utilities import config
 from jobbot.utilities.config import require_secret
-from jobbot.utilities.http import inject_trust_store
+from jobbot.utilities.http import inject_trust_store, require_network
 
 
 def fetch_recent(
@@ -29,6 +31,7 @@ def fetch_recent(
     wants_attachment: Callable[[Attachment], bool],
 ) -> MailBatch:
     """Messages from the last `days` days. Attachments are attached only where both callbacks say yes."""
+    require_network("icloud")
     inject_trust_store()
     password = require_secret("icloud")
     connection = imaplib.IMAP4_SSL(config.MAILBOX_HOST, config.MAILBOX_PORT)
@@ -45,11 +48,20 @@ def fetch_recent(
             parsed = email.message_from_bytes(raw)
             message = _to_mail(parsed)
             if wants_message(message):
+                raw_store.record("email", "icloud", raw, ext="eml", query={"msg_id": message.msg_id})
                 message.attachments = [a for a in _attachments(parsed) if wants_attachment(a)]
             messages.append(message)
         return MailBatch(total=len(ids), messages=messages)
     finally:
         connection.logout()
+
+
+def parse_raw(raw: bytes) -> MailMessage:
+    """A message from its archived RFC822 bytes, with every attachment (the caller filters them). Used by rebuild."""
+    parsed = email.message_from_bytes(raw)
+    message = _to_mail(parsed)
+    message.attachments = _attachments(parsed)
+    return message
 
 
 def _dec(value: str | None) -> str:

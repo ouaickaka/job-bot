@@ -2,6 +2,9 @@
 
 .docx via python-docx, .pdf via pypdfium2 (PDFium, local), with a Clairic asset fallback for scanned PDFs, and .ics via a
 small stdlib parser (RFC 5545 folding, TZID and escapes). Nothing here decides whether an attachment is wanted.
+
+archive() keeps the bytes in bronze (content-addressed, so an attachment sent twice is stored once). save() also writes a
+readable copy under data/attachments/, as it always has.
 """
 
 from __future__ import annotations
@@ -15,7 +18,7 @@ from pathlib import Path
 import pypdfium2 as pdfium
 
 from jobbot.contracts import Attachment
-from jobbot.resource_access import decision_access
+from jobbot.resource_access import decision_access, raw_store
 from jobbot.utilities import config
 
 
@@ -27,6 +30,18 @@ class IcsEvent:
     location: str
     organizer: str
     url: str
+
+
+def archive(attachment: Attachment) -> raw_store.RawRecord:
+    """Keep the original bytes in bronze. Returns the record (its sha256 and path go into the silver attachment row)."""
+    ext = re.sub(r"[^a-z0-9]", "", (attachment.filename.rsplit(".", 1)[-1] if "." in attachment.filename else "").lower())[:8]
+    return raw_store.record(
+        "attachment",
+        "icloud",
+        attachment.data,
+        ext=ext or "bin",
+        query={"filename": attachment.filename, "content_type": attachment.content_type},
+    )
 
 
 def save(attachment: Attachment, received: str, sender: str) -> Path:

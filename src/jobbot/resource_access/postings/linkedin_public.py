@@ -15,6 +15,7 @@ from urllib.parse import quote
 from selectolax.lexbor import LexborHTMLParser, LexborNode
 
 from jobbot.contracts import Posting
+from jobbot.resource_access import raw_store
 from jobbot.utilities import config
 from jobbot.utilities.http import Gateway, pause
 
@@ -35,7 +36,7 @@ log = logging.getLogger(__name__)
 async def fetch(gateway: Gateway, now: datetime) -> list[Posting]:
     seconds = config.SEARCH["max_age_days"] * 86400
     calls = [(kw, loc, extra) for kw in config.SEARCH["keywords"] for loc, extra in LOCATIONS]
-    pages = await asyncio.gather(*(_combination(gateway, kw, loc, extra, seconds) for kw, loc, extra in calls))
+    pages = await asyncio.gather(*(_combination(gateway, kw, loc, extra, seconds, now) for kw, loc, extra in calls))
     seen: set[str] = set()
     postings: list[Posting] = []
     for cards in pages:
@@ -47,11 +48,13 @@ async def fetch(gateway: Gateway, now: datetime) -> list[Posting]:
     return postings
 
 
-async def _combination(gateway: Gateway, keyword: str, location: str, extra: str, seconds: int) -> list[tuple[str, Posting]]:
+async def _combination(gateway: Gateway, keyword: str, location: str, extra: str, seconds: int, now: datetime) -> list[tuple[str, Posting]]:
     found: list[tuple[str, Posting]] = []
     for start in PAGE_STARTS:
         url = f"{SEARCH_URL}?keywords={quote(keyword)}&location={quote(location)}&f_TPR=r{seconds}&f_AL=true{extra}&start={start}"
         response = await gateway.request("GET", url, key=NAME, retries=0, pause_after=PACE_SECONDS, timeout=20)
+        query = {"keyword": keyword, "location": location, "remote_marker": extra, "start": start, "window_seconds": seconds}
+        raw_store.record("posting", NAME, response.content, ext="html", fetched_at=now, query=query, status=response.status_code)
         if response.status_code == 429:
             log.warning("linkedin: rate limited, pausing")
             await pause(RATE_LIMIT_BACKOFF_SECONDS)
@@ -63,6 +66,13 @@ async def _combination(gateway: Gateway, keyword: str, location: str, extra: str
             break
         found.extend(cards)
     return found
+
+
+def parse_recorded(body: bytes, query: dict, status: int | None, now: datetime) -> list[Posting]:
+    """Replay of one recorded results page: the cards the live call saw, in the same order."""
+    if status != 200 or not body.strip():
+        return []
+    return [posting for _jid, posting in parse_cards(body.decode("utf-8", "replace"), query.get("remote_marker", ""))]
 
 
 def parse_cards(html: str, remote_marker: str) -> list[tuple[str, Posting]]:

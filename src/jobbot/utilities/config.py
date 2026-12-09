@@ -19,6 +19,8 @@ CONFIG_FILE = REPO_ROOT / "config.toml"
 DATA_DIR = REPO_ROOT / "data"
 CVS_DIR = DATA_DIR / "cvs"
 ATTACHMENTS_DIR = DATA_DIR / "attachments"
+LEGACY_DB_NAME = "jobs.db"  # pre-medallion database, read only by `jobbot migrate-legacy`
+WAREHOUSE_DB_NAME = "warehouse.db"  # silver and gold tables
 SECRETS_DIR = Path.home() / ".config" / "job-bot"
 CV_MARKDOWN = Path.home() / "Documents" / "Finances" / "Kaka_Patel_CV_2026_2page.md"
 MANUAL_APPLICATION_LOG = Path.home() / "Documents" / "Finances" / "Job_applications_2026.md"
@@ -53,6 +55,20 @@ with CONFIG_FILE.open("rb") as _fh:
 
 SEARCH: dict = _RAW["search"]
 COMPANY_SLUGS: list[str] = _RAW["companies"]["slugs"]
+STORAGE: dict = _RAW["storage"]
+
+
+def bronze_dir() -> Path:
+    """Raw layer: content-addressed gzip payloads and their manifest. Resolved at call time so tests can redirect it."""
+    return DATA_DIR / "bronze"
+
+
+def warehouse_path() -> Path:
+    return DATA_DIR / WAREHOUSE_DB_NAME
+
+
+def legacy_db_path() -> Path:
+    return DATA_DIR / LEGACY_DB_NAME
 
 
 class MissingSecret(JobBotError):

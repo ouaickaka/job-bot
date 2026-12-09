@@ -39,12 +39,17 @@ def secrets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str, s
     return put
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Every test writes under tmp_path/data (bronze, reports, CVs). Never the repository's data/ folder.
+
+    Secrets point at an empty folder by default, so no test can read the owner's ~/.config/job-bot.
+    """
     root = tmp_path / "data"
     monkeypatch.setattr(config, "DATA_DIR", root)
     monkeypatch.setattr(config, "CVS_DIR", root / "cvs")
     monkeypatch.setattr(config, "ATTACHMENTS_DIR", root / "attachments")
+    monkeypatch.setattr(config, "SECRETS_DIR", tmp_path / "no-secrets")
     return root
 
 

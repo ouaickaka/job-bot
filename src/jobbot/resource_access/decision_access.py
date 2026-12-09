@@ -2,26 +2,36 @@
 
 decide() / decide_many(): Jev typed decisions. extract(): Clairic field extraction from text or from a PDF.
 Changing the model or the data-handling policy touches only this file.
+
+Decision cache (bronze): every answer is stored with its request, keyed by sha256 of the canonical request. An identical
+request is answered from bronze without a network call. --refresh-decisions (network policy refresh_decisions) bypasses
+the cache. A cache hit costs nothing, so its cost is reported as 0.
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import json
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 
+from jobbot.resource_access import raw_store
 from jobbot.utilities import http
 from jobbot.utilities.config import require_secret
 from jobbot.utilities.http import Gateway
 
 BASE_URL = "https://openrouter.ai/api/alpha"
+SOURCE = "openrouter"
 DECISION_MODEL = "typesafe/jev-1.13"
 DECISION_PROVIDER = {"data_collection": "deny", "zdr": True}
 EXTRACTION_MODEL = "cloudflare/clairic"
 EXTRACTION_PROVIDER = {"data_collection": "deny"}
 DECISION_COST_FALLBACK = 0.0
+DECISION_KIND = "decision"
+EXTRACTION_KIND = "extraction"
 
 
 def _headers() -> dict[str, str]:
@@ -32,42 +42,75 @@ def _decision_body(questions: dict, state: dict) -> dict[str, Any]:
     return {"model": DECISION_MODEL, "provider": DECISION_PROVIDER, "questions": questions, "state": state}
 
 
-def _decision_result(body: dict) -> tuple[dict, float]:
-    return body["answers"], body.get("usage", {}).get("cost", DECISION_COST_FALLBACK)
+def _cost(body: dict) -> float:
+    return body.get("usage", {}).get("cost", DECISION_COST_FALLBACK)
+
+
+def _cached(kind: str, key: str) -> dict | None:
+    """The newest recorded response for this request, or None. Bypassed by --refresh-decisions."""
+    if http.policy().refresh_decisions:
+        return None
+    with raw_store.open_bronze() as bronze:
+        found = bronze.latest(kind, key)
+        if found is None:
+            return None
+        return json.loads(raw_store.read(found))["response"]
+
+
+def _remember(kind: str, key: str, request: dict, response: dict, status: int) -> None:
+    """Store the request with its answer. The file is content-addressed, so an identical answer is stored once."""
+    payload = raw_store.canonical_json({"request": request, "response": response})
+    raw_store.record(kind, SOURCE, payload, ext="json", fetched_at=datetime.now(UTC), status=status, request_key=key)
 
 
 def decide(questions: dict, state: dict, *, timeout: float = 60, transport: httpx.BaseTransport | None = None):
-    """One Jev decision request. Returns (answers, cost in USD)."""
+    """One Jev decision request. Returns (answers, cost in USD); a cache hit returns cost 0."""
+    body = _decision_body(questions, state)
+    key = raw_store.key_of(DECISION_KIND, SOURCE, body)
+    cached = _cached(DECISION_KIND, key)
+    if cached is not None:
+        return cached["answers"], 0.0
+    http.require_network(SOURCE)
     with http.sync_client(transport) as client:
-        response = http.request_sync(
-            client, "POST", f"{BASE_URL}/decisions", headers=_headers(), json=_decision_body(questions, state), timeout=timeout
-        )
+        response = http.request_sync(client, "POST", f"{BASE_URL}/decisions", headers=_headers(), json=body, timeout=timeout)
     response.raise_for_status()
-    return _decision_result(response.json())
+    answer = response.json()
+    _remember(DECISION_KIND, key, body, answer, response.status_code)
+    return answer["answers"], _cost(answer)
 
 
 async def decide_many(
     gateway: Gateway, requests: list[tuple[dict, dict]], *, timeout: float = 60
 ) -> list[tuple[dict, float] | BaseException]:
-    """Concurrent Jev decisions, bounded by the 'openrouter' host limit. Failures are returned, not raised."""
-    headers = _headers()
+    """Concurrent Jev decisions, bounded by the 'openrouter' host limit. Failures are returned, not raised.
+
+    A cache hit needs neither the key nor the network, so the secret is read only for a request that is really sent.
+    """
 
     async def one(questions: dict, state: dict) -> tuple[dict, float]:
+        body = _decision_body(questions, state)
+        key = raw_store.key_of(DECISION_KIND, SOURCE, body)
+        cached = _cached(DECISION_KIND, key)
+        if cached is not None:
+            return cached["answers"], 0.0
+        http.require_network(SOURCE)
         response = await gateway.request(
             "POST",
             f"{BASE_URL}/decisions",
-            key="openrouter",
-            headers=headers,
-            json=_decision_body(questions, state),
+            key=SOURCE,
+            headers=_headers(),
+            json=body,
             timeout=timeout,
         )
         response.raise_for_status()
-        return _decision_result(response.json())
+        answer = response.json()
+        _remember(DECISION_KIND, key, body, answer, response.status_code)
+        return answer["answers"], _cost(answer)
 
     return await asyncio.gather(*(one(q, s) for q, s in requests), return_exceptions=True)
 
 
-def extract(fields: dict, text: str, *, timeout: float = 60) -> dict:
+def extract(fields: dict, text: str, *, timeout: float = 60, transport: httpx.BaseTransport | None = None) -> dict:
     """Clairic extraction over plain text. The state must be a plain string.
 
     List-valued fields need {"type": "list", "items": "text"}; callers in this project only use text fields.
@@ -75,10 +118,7 @@ def extract(fields: dict, text: str, *, timeout: float = 60) -> dict:
     if not isinstance(text, str):
         raise TypeError("Clairic state must be a plain string")
     body = {"model": EXTRACTION_MODEL, "provider": EXTRACTION_PROVIDER, "fields": fields, "state": text}
-    with http.sync_client() as client:
-        response = http.request_sync(client, "POST", f"{BASE_URL}/extractions", headers=_headers(), json=body, timeout=timeout)
-    response.raise_for_status()
-    return response.json()["answers"]
+    return _extract_cached(body, timeout, transport)
 
 
 def extract_pdf(fields: dict, pdf_bytes: bytes, *, timeout: float = 90) -> dict:
@@ -94,7 +134,18 @@ def extract_pdf(fields: dict, pdf_bytes: bytes, *, timeout: float = 90) -> dict:
         "state": "The attached PDF is the document to extract from.",
         "assets": [{"type": "pdf", "mime_type": "application/pdf", "data": base64.b64encode(pdf_bytes).decode()}],
     }
-    with http.sync_client() as client:
+    return _extract_cached(body, timeout, None)
+
+
+def _extract_cached(body: dict, timeout: float, transport: httpx.BaseTransport | None) -> dict:
+    key = raw_store.key_of(EXTRACTION_KIND, SOURCE, body)
+    cached = _cached(EXTRACTION_KIND, key)
+    if cached is not None:
+        return cached["answers"]
+    http.require_network(SOURCE)
+    with http.sync_client(transport) as client:
         response = http.request_sync(client, "POST", f"{BASE_URL}/extractions", headers=_headers(), json=body, timeout=timeout)
     response.raise_for_status()
-    return response.json()["answers"]
+    answer = response.json()
+    _remember(EXTRACTION_KIND, key, body, answer, response.status_code)
+    return answer["answers"]

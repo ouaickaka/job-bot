@@ -1,7 +1,8 @@
 """ResourceAccess: job postings from every source.
 
-Contract: fetch_postings(gateway, names, now) -> PostingBatch. Adding or removing a source means adding or removing a
-module in postings/ and listing it in config.toml; nothing else changes.
+Contract: fetch_postings(gateway, names, now) -> PostingBatch; parse_recorded(...) replays bronze (rebuild).
+Adding or removing a source means adding or removing a module in postings/ and listing it in config.toml; nothing else
+changes.
 """
 
 from __future__ import annotations
@@ -31,6 +32,14 @@ def adapters() -> dict[str, ModuleType]:
 
 def known_sources() -> list[str]:
     return sorted(adapters())
+
+
+def parse_recorded(source: str, body: bytes, query: dict, status: int | None, now: datetime) -> list[Posting]:
+    """Replay of one recorded response (rebuild): the postings the adapter would have produced from it."""
+    registry = adapters()
+    if source not in registry:
+        return []
+    return registry[source].parse_recorded(body, query, status, now)
 
 
 async def fetch_postings(gateway: Gateway, names: list[str], now: datetime) -> PostingBatch:

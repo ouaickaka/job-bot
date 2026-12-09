@@ -10,10 +10,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 
 import httpx
 import truststore
+
+from jobbot.contracts import OfflineError
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +42,44 @@ def inject_trust_store() -> None:
 
 
 inject_trust_store()
+
+
+@dataclass(frozen=True)
+class Policy:
+    """How this run may reach the network. The default is online, with decisions served from bronze when identical.
+
+    offline:           refuse every outbound call except the keys in `allow` (rebuild runs offline).
+    allow:             source keys that may still be called while offline (e.g. 'openrouter' with --refresh-decisions).
+    refresh_decisions: ignore the bronze decision cache and ask the provider again.
+    """
+
+    offline: bool = False
+    allow: frozenset[str] = frozenset()
+    refresh_decisions: bool = False
+
+
+_policy = Policy()
+
+
+def policy() -> Policy:
+    return _policy
+
+
+@contextmanager
+def use_policy(new: Policy) -> Iterator[Policy]:
+    """Run a block under another network policy, then restore the previous one."""
+    global _policy
+    previous, _policy = _policy, new
+    try:
+        yield new
+    finally:
+        _policy = previous
+
+
+def require_network(key: str) -> None:
+    """Raise OfflineError when the current policy forbids calling `key`. Every outbound call names its key."""
+    if _policy.offline and key not in _policy.allow:
+        raise OfflineError(f"offline run: '{key}' is not called (rebuild reads bronze; see docs/architecture.md)")
 
 
 def nap(seconds: float) -> None:
@@ -133,6 +175,7 @@ class Gateway:
         """`pause_after` keeps the slot for a while after the call, for sources that need spacing."""
         if self._client is None:
             raise RuntimeError("Gateway used outside 'async with'")
+        require_network(key)
         attempt = 0
         while True:
             response: httpx.Response | None = None

@@ -7,10 +7,13 @@ from __future__ import annotations
 
 import asyncio
 import html
+import json
 import logging
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from jobbot.contracts import Posting
+from jobbot.resource_access import raw_store
 from jobbot.utilities import config
 from jobbot.utilities.config import read_secret
 from jobbot.utilities.http import Gateway
@@ -44,25 +47,26 @@ async def fetch(gateway: Gateway, now: datetime) -> list[Posting]:
 
 
 async def _search(gateway: Gateway, key: str, params: dict, now: datetime) -> list[Posting]:
-    response = await gateway.request(
-        "GET",
-        API,
-        key=NAME,
-        params={
-            **params,
-            "resultsToTake": 100,
-            "minimumSalary": config.SEARCH["min_salary_gbp"],
-            "graduate": "false",
-        },
-        auth=(key, ""),
-        timeout=30,
-    )
+    query = {**params, "resultsToTake": 100, "minimumSalary": config.SEARCH["min_salary_gbp"], "graduate": "false"}
+    response = await gateway.request("GET", API, key=NAME, params=query, auth=(key, ""), timeout=30)
+    raw_store.record("posting", NAME, response.content, ext="json", fetched_at=now, query=query, status=response.status_code)
     if response.status_code >= 400:
         log.warning("reed %s: HTTP %s", params.get("keywords"), response.status_code)
         return []
+    return parse_results(response.json(), now)
+
+
+def parse_recorded(body: bytes, query: dict[str, Any], status: int | None, now: datetime) -> list[Posting]:
+    """Replay of a recorded search response (rebuild): the same postings the live call produced."""
+    if status is None or status >= 400:
+        return []
+    return parse_results(json.loads(body), now)
+
+
+def parse_results(payload: dict[str, Any], now: datetime) -> list[Posting]:
     max_age = config.SEARCH["max_age_days"]
     postings: list[Posting] = []
-    for j in response.json().get("results", []):
+    for j in payload.get("results", []):
         posted = _parse_date(j.get("date", ""))
         if posted and (now - posted) > timedelta(days=max_age):
             continue

@@ -16,6 +16,10 @@ class JobBotError(Exception):
     """An expected, reportable failure: missing secret, failed source, render error, bad option."""
 
 
+class OfflineError(JobBotError):
+    """A call that would reach the network was refused by the run's network policy (see utilities/http.Policy)."""
+
+
 def is_applied(status: str | None) -> bool:
     """Same rule as the old `status like 'applied%'` (case-insensitive prefix)."""
     return (status or "").lower().startswith(APPLIED)
@@ -175,6 +179,17 @@ class ApplicationRecord:
 class Outcome:
     outcome: str
     outcome_on: str
+
+
+@dataclass
+class StoredAttachment:
+    """A mail attachment as the silver layer keeps it: the bronze address (sha256 and path) plus the file name."""
+
+    filename: str
+    kind: str
+    sha256: str
+    path: str
+    size: int | None = None
 
 
 @dataclass
