@@ -18,7 +18,7 @@ uv run jobbot --help
 WeasyPrint needs Pango to render CVs. Without it everything works except `ats` and CV rendering.
 
 - macOS: `brew install pango`, then `export DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib` (macOS needs it to find
-  Homebrew libraries).
+  Homebrew libraries). The MCP configs below pass the same variable to the server.
 - Debian/Ubuntu: `apt install libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-liberation`.
 
 Secrets live outside the repo, in `~/.config/job-bot/`:
@@ -53,13 +53,15 @@ Exit codes: 0 ok, 1 failure, 2 bad usage. `daily` keeps going past a failing ste
 
 `jobs.db` (all state), `shortlist.md`, `screened.md`, `ats.md`, `today.md`, `learning.md`, `replies.md`,
 `cvs/` (tailored PDFs and their markdown), `attachments/` (job-related mail attachments), `ats_slugs.json`,
-`last_run.json` (timings of the last run).
+`last_run.json` (timings of the last run), `problems.jsonl` (problems reported through the MCP server, one JSON line each).
 
 ## Costs
 
-- Jev screening and fact-checks: about $0.00002 per job (the project's planning figure).
+- Jev screening and fact-checks: about $0.00002 per job (the project's planning figure). A search of 400 screened jobs is
+  therefore under a cent at that figure. The MCP confirmation shows the estimate for the current unscreened count.
 - Jooble: the free key allows 100 requests a day; a run uses about 22.
-- LinkedIn: at most 66 search calls and two in flight per run, with 1.5 s spacing; a 429 backs off 20 s.
+- LinkedIn: at most 66 search calls and two in flight per run, with 1.5 s spacing; a 429 backs off 20 s. At most 8 LinkedIn
+  picks a day (the daily plan holds 5 picks, so the cap does not bind).
 - Adzuna, Reed and the company boards have no per-call cost on the keys used here.
 
 ## Safety rules
@@ -70,34 +72,49 @@ Exit codes: 0 ok, 1 failure, 2 bad usage. `daily` keeps going past a failing ste
 - The inbox is read with `readonly` select and `BODY.PEEK`: nothing is marked, moved or deleted. Attachments are read
   only for job mail, and only `.ics`, `.pdf` and `.docx` up to 5 MB.
 - The MCP server removes email addresses and phone numbers from its output (the CV is returned as written), trims paths
-  to `data/`, and marks adverts and email subjects as untrusted text.
+  to `data/`, marks adverts and email subjects as untrusted text, and asks the user before a search, a tracking run or an
+  outcome change.
 
 ## MCP
 
 Tools: `jobs_search`, `jobs_get`, `jobs_today`, `jobs_applications`, `jobs_insights`, `jobs_tailor_cv`, `jobs_run`,
-`jobs_record`. Resources: `jobbot://reports/{name}`, `jobbot://cv/base`, `jobbot://cv/tailored/{job_id}`.
-Prompts: `daily_review`, `interview_prep`. Workflows: [docs/mcp-usage.md](docs/mcp-usage.md).
+`jobs_record`, `jobs_report_problem`. Resources: `jobbot://reports/{name}`, `jobbot://cv/base`,
+`jobbot://cv/tailored/{job_id}`, and `skill://<name>/SKILL.md`. Prompts: `daily_review`, `interview_prep`. Skills:
+`jobs-daily-review`, `jobs-triage-replies`, `jobs-interview-prep`, `jobs-truthful-tailoring`.
 
-The pinned SDK is `mcp` 2.3.0. Its server accepts protocol versions 2025-06-18, 2025-11-25 and 2026-07-28. The SDK's own
-client settled on 2025-11-25 in the tests; a 2026-07-28 host has not been tested.
+Workflows and the host-facing rules: [docs/mcp-usage.md](docs/mcp-usage.md). The conventions behind the prompts, skills
+and tool descriptions: [docs/prompting.md](docs/prompting.md).
 
-Claude Desktop (`claude_desktop_config.json`):
+Protocol support. The pinned SDK is `mcp` 2.3.0, the newest release on PyPI. Its server accepts protocol versions
+2025-06-18, 2025-11-25 and 2026-07-28. The SDK does not implement the Tasks or Skills extensions, so both are bound by
+this project on the SDK's extension API (see [docs/architecture.md](docs/architecture.md)):
+
+- **Tasks** (`io.modelcontextprotocol/tasks`, 2026-07-28 only): a long `jobs_run` returns a handle to a client that declares
+  the extension; poll with `tasks/get`, stop with `tasks/cancel`. Other clients get the synchronous result with progress.
+- **Skills** (`io.modelcontextprotocol/skills`, 2026-07-28 only): `skills/list` and `skills/get`. On older protocols the same
+  SKILL.md files are plain resources at `skill://` URIs with `text/markdown`. A host that does not load skill resources
+  will not see them as skills; the tools still work without them.
+- **Elicitation**: the SDK's own mechanism. A client that cannot show a question gets `confirm=true` as the alternative.
+
+Claude Desktop (`claude_desktop_config.json`). The `env` entry gives the server the Homebrew library path that WeasyPrint
+needs on macOS; drop it on Linux.
 
 ```json
 {
   "mcpServers": {
     "jobbot": {
       "command": "uv",
-      "args": ["--directory", "/Users/kaka.patel/job-bot", "run", "jobbot", "mcp"]
+      "args": ["--directory", "/Users/kaka.patel/job-bot", "run", "jobbot", "mcp"],
+      "env": {"DYLD_FALLBACK_LIBRARY_PATH": "/opt/homebrew/lib"}
     }
   }
 }
 ```
 
-Claude Code:
+Claude Code (the same variable, passed with `--env`):
 
 ```sh
-claude mcp add jobbot -- uv --directory /Users/kaka.patel/job-bot run jobbot mcp
+claude mcp add --env DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib jobbot -- uv --directory /Users/kaka.patel/job-bot run jobbot mcp
 ```
 
 HTTP (local clients only): `uv run jobbot mcp --http --port 8765` listens on 127.0.0.1 only. If
@@ -107,8 +124,9 @@ HTTP (local clients only): `uv run jobbot mcp --http --port 8765` listens on 127
 
 OpenAI's `mcpfs` mounts an MCP server's tools, resources and skills as a read-only directory. Use it only with servers
 you trust, for demonstration and debugging: the mount shows adverts and email subjects, so the untrusted-text rules
-still apply to anything you read through it. Tool names are lowercase snake_case and arguments are simple named values,
-so they also work from a shell. Resource URIs are stable and return `text/markdown`.
+still apply to anything you read through it. Tool names are lowercase snake_case, arguments are simple named values, and
+`sources` takes a comma list or a JSON array, so the tools also work from a shell. Resource URIs are stable and return
+`text/markdown`.
 
 ## Docker (Linux)
 
@@ -130,10 +148,12 @@ uv run ruff check . && uv run ruff format --check .
 uv run pytest -q            # offline; the CV render test needs Pango and the base CV
 ```
 
-The evaluation of the MCP tool surface lives in `tests/eval_mcp.py` (collected by pytest).
+The evaluation of the MCP tool surface lives in `tests/eval_mcp.py` (collected by pytest). Tests drive the server
+in-process: a 2025-11-25 client for the handshake paths and a 2026-07-28 client for tasks and skills.
 
 ## Not built yet
 
 - Bronze raw store, cross-source deduplication, `rebuild` and `migrate-legacy` (planned on a separate branch).
-- MCP skills, task-based `jobs_run`, elicitation confirmations, file uploads (planned; see docs/architecture.md).
+- File uploads: a documented, disabled contract only (see docs/mcp-usage.md). No tool accepts uploads yet.
+- Tasks that survive a restart (runs live in memory for one hour).
 - Submitting applications (no tool exists by design; the contract is in `resource_access/application_access.py`).
