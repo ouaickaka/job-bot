@@ -47,6 +47,28 @@ def adzuna():
     log("adzuna:", len(out)); return out
 
 
+def reed():
+    f = SECRETS / "reed"
+    if not f.exists():
+        log("reed: skipped (no ~/.config/job-bot/reed)"); return []
+    key = f.read_text().strip(); out = {}
+    for kw in SEARCH["keywords"]:
+        for params in ({"keywords": kw, "locationName": "Wolverhampton", "distanceFromLocation": 40},
+                       {"keywords": kw + " remote"}):
+            r = S.get("https://www.reed.co.uk/api/1.0/search", params={**params, "resultsToTake": 100}, auth=(key, ""), timeout=30)
+            if not r.ok: log("reed", kw, r.status_code); continue
+            for j in r.json().get("results", []):
+                try: posted = dt.datetime.strptime(j.get("date", ""), "%d/%m/%Y").replace(tzinfo=dt.timezone.utc)
+                except ValueError: posted = None
+                if posted and (NOW - posted).days > SEARCH["max_age_days"]: continue
+                out[str(j["jobId"])] = dict(source="reed", ext_id=str(j["jobId"]), title=j.get("jobTitle", ""), company=j.get("employerName", ""),
+                    location=j.get("locationName", "") + (" (Remote)" if "remote" in (j.get("jobTitle", "") + j.get("jobDescription", "")).lower() else ""),
+                    url=j.get("jobUrl"), salary_min=j.get("minimumSalary"), salary_max=j.get("maximumSalary"),
+                    posted=posted.isoformat() if posted else None, description=html.unescape(j.get("jobDescription", "")), apply_type="external")
+            time.sleep(0.4)
+    log("reed:", len(out)); return list(out.values())
+
+
 def ats_boards():
     cache_f = DATA / "ats_slugs.json"
     cache = json.load(open(cache_f)) if cache_f.exists() else {}
@@ -159,7 +181,11 @@ def evaluate(j):
         return None, "not UK"
     # happy to travel within reason, not relocating: remote, local, or UK hybrid only
     if not (remote or local or (SEARCH.get("allow_uk_hybrid") and hybrid and uk)):
-        return None, "location"
+        # Adzuna and company boards often give just a city ("London") with no remote/hybrid info:
+        # keep UK ones for Jev to judge from the full advert instead of dropping them.
+        if not (j["source"] in ("adzuna", "reed", "greenhouse", "lever", "ashby") and (uk or j["source"] in ("adzuna", "reed"))):
+            return None, "location"
+        j["needs_location_check"] = True
     lo, hi = (j.get("salary_min"), j.get("salary_max")) if j.get("salary_min") else money(j.get("salary_text") or j.get("description", "")[:600])
     if hi and hi < SEARCH["min_salary_gbp"]: return None, "salary"
     s = 50
@@ -168,6 +194,7 @@ def evaluate(j):
         if w in title: s += pts
     if remote: s += 10
     if hybrid and not local and not remote: s -= 8   # travel needed
+    if j.get("needs_location_check"): s -= 10        # unknown working pattern until Jev reads the advert
     if any(x in loc for x in ["birmingham", "wolverhampton", "west midlands", "solihull"]): s += 12
     if hi: s += min(25, (hi - 60000) / 4000)
     if j["apply_type"] in ("greenhouse", "lever", "ashby", "linkedin_easy_apply"): s += 5
@@ -187,17 +214,21 @@ def main():
         salary_lo real, salary_hi real, salary_text text, posted text, apply_type text, score int, status text,
         first_seen text, description text, primary key(source, ext_id))""")
     import sys
-    jobs = rescore(db) if "--rescore" in sys.argv else adzuna() + ats_boards() + linkedin_public()
+    if "--rescore" in sys.argv: jobs = rescore(db)
+    elif "--only" in sys.argv:
+        which = sys.argv[sys.argv.index("--only") + 1].split(",")
+        jobs = sum([{"adzuna": adzuna, "reed": reed, "ats": ats_boards, "linkedin": linkedin_public}[w]() for w in which], [])
+    else: jobs = adzuna() + reed() + ats_boards() + linkedin_public()
     new = 0; keep = []
     for j in jobs:
         score, why = evaluate(j)
         status = "shortlist" if score else f"filtered:{why}"
         cur = db.execute("select status from jobs where source=? and ext_id=?", (j["source"], j["ext_id"])).fetchone()
         if cur is not None:
-            db.execute("update jobs set score=?, status=? where source=? and ext_id=? and status not like 'applied%'", (score, status, j["source"], j["ext_id"]))
+            db.execute("update jobs set score=?, status=? where source=? and ext_id=? and status not like 'applied%' and screened_at is null", (score, status, j["source"], j["ext_id"]))
         if cur is None:
             new += 1
-            db.execute("insert into jobs values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (j["source"], j["ext_id"], j["title"], j["company"], j.get("location"),
+            db.execute("insert into jobs(source,ext_id,title,company,location,url,salary_lo,salary_hi,salary_text,posted,apply_type,score,status,first_seen,description) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (j["source"], j["ext_id"], j["title"], j["company"], j.get("location"),
                        j.get("url"), j.get("salary_lo"), j.get("salary_hi"), j.get("salary_text"), j.get("posted"), j["apply_type"], score,
                        status, NOW.isoformat(), j.get("description", "")[:4000]))
         if score and not db.execute("select 1 from jobs where source=? and ext_id=? and status like 'applied%'", (j["source"], j["ext_id"])).fetchone():

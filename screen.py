@@ -50,6 +50,25 @@ def advert(row):
             crit = " | ".join(li.get_text(" ", strip=True) for li in soup.select(".description__job-criteria-item"))
             desc = ((d.get_text(" ", strip=True) if d else "") + "\n" + crit)[:6000]
         time.sleep(1.2)
+    if source == "reed" and len(desc) < 1200:
+        try:
+            key = (Path.home() / ".config/job-bot/reed").read_text().strip()
+            r = S.get(f"https://www.reed.co.uk/api/1.0/jobs/{ext_id}", auth=(key, ""), timeout=20)
+            if r.ok:
+                d = BeautifulSoup(r.json().get("jobDescription", ""), "html.parser").get_text(" ", strip=True)
+                if len(d) > len(desc): desc = d[:6000]
+        except Exception: pass
+    if source == "adzuna" and len(desc) < 1200 and row["url"]:
+        try:
+            r = S.get(row["url"], timeout=20, allow_redirects=True)
+            if r.ok:
+                soup = BeautifulSoup(r.text, "html.parser")
+                for t in soup(["script", "style", "nav", "header", "footer"]): t.decompose()
+                body = soup.select_one("section.adp-body, .adp-body, main, article") or soup.body
+                text = re.sub(r"\s+", " ", body.get_text(" ", strip=True)) if body else ""
+                if len(text) > len(desc): desc = text[:6000]
+        except Exception: pass
+        time.sleep(0.8)
     return desc
 
 
