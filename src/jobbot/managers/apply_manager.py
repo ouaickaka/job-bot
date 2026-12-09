@@ -27,9 +27,11 @@ from typing import Any
 from jobbot.contracts import Answer, ApplicationRun, FormQuestion, JobBotError, StoredJob, is_applied
 from jobbot.engines import application_engine, disclosure_engine, selection_engine
 from jobbot.resource_access import application_access, decision_access, job_store
+from jobbot.resource_access import applications as route_adapters
 from jobbot.utilities import config
 
 log = logging.getLogger(__name__)
+route_adapters.register_all()  # the browser routes, once per process (tests replace the registry itself)
 DRY_RUN = "dry_run"
 SUBMIT = "submit"
 FORM_SCREENSHOT = "form.png"

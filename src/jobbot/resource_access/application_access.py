@@ -3,7 +3,7 @@
 A route is one way to reach an application form (an employer's ATS page, a job board's form). Each route is an object that
 follows RouteAdapter below. select_route() returns the route for an advert, or None: the advert is then applied to by hand
 (status 'manual'). Browser-driven routes belong in resource_access/applications/, the only package allowed to import
-playwright. No route is registered yet, so every advert is 'manual' today.
+playwright. The routes are registered by resource_access/applications/ when the apply manager is imported.
 
 Files, one folder per job: data/applications/<source>-<ext_id>/
   run.json         the latest run (questions, answers with their sources, status, fingerprint). bronze keeps every run.
