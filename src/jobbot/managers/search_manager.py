@@ -1,0 +1,247 @@
+"""Manager: search use cases. discover -> screen -> tailor -> pick, plus a single-job tailor for the MCP client.
+
+Each function is a use case a client can run on its own. Engines decide, resource access moves data. A manager never
+calls another manager; sequencing across use cases is the client's job.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+from jobbot.contracts import JobBotError, Match, Pick, StoredJob, TailoredCv, is_applied
+from jobbot.engines import filtering_engine, matching_engine, screening_engine, selection_engine
+from jobbot.resource_access import advert_access, decision_access, document_access, job_store, postings_access, report_access
+from jobbot.resource_access.document_access import RenderError
+from jobbot.utilities import config, http
+
+log = logging.getLogger(__name__)
+FACT_CHECK_COST = 0.00002  # USD per fact-check call: the planning estimate the project has always used
+CV_PAGE_LIMIT = 2
+
+
+def source_names() -> list[str]:
+    """Every source adapter that exists (for the CLI and MCP validation)."""
+    return postings_access.known_sources()
+
+
+def _store(store: job_store.JobStore | None) -> job_store.JobStore:
+    return store if store is not None else job_store.JobStore()
+
+
+def discover(
+    only: list[str] | None = None,
+    rescore: bool = False,
+    *,
+    store: job_store.JobStore | None = None,
+    postings=postings_access,
+    reports=report_access,
+    now: datetime | None = None,
+) -> int:
+    """Fetch postings (or re-score stored ones), record them, and write the shortlist. Returns the ranked count."""
+    now = now or datetime.now(UTC)
+    db = _store(store)
+    if rescore:
+        found, failed = db.load_rescore_postings(), []
+    else:
+        names = only or list(config.SEARCH["sources"])
+        batch = http.run(lambda gateway: postings.fetch_postings(gateway, names, now))
+        found, failed = batch.postings, batch.failed_sources
+
+    scored = []
+    new = 0
+    with db.transaction():
+        for posting in found:
+            assessment = filtering_engine.assess(posting)
+            existing = db.find_job(posting.key)
+            if existing is None:
+                db.insert_job(posting, assessment, now)
+                new += 1
+            elif filtering_engine.may_rescore(existing):
+                db.update_assessment(posting.key, assessment.score, assessment.status)
+            applied = existing is not None and is_applied(existing.status)
+            if assessment.score and not applied:
+                scored.append((assessment.score, posting, assessment))
+    ranked = filtering_engine.dedupe_roles(scored)
+    reports.write_shortlist(ranked, new, now)
+    log.info("shortlist: %d roles -> data/shortlist.md (%d new rows)", len(ranked), new)
+    if failed:
+        raise JobBotError(f"sources failed: {', '.join(failed)} (the other sources were saved)")
+    return len(ranked)
+
+
+def screen(
+    limit: int = 400,
+    *,
+    store: job_store.JobStore | None = None,
+    adverts=advert_access,
+    decisions=decision_access,
+    reports=report_access,
+) -> int:
+    """Fetch full adverts, ask Jev about each shortlisted job, and store the screening. Returns jobs saved."""
+    db = _store(store)
+    rows = db.unscreened_shortlist(limit)
+    fetched = http.run(lambda gateway: adverts.fetch_adverts(gateway, rows)) if rows else []
+
+    requests: list[tuple[dict, dict]] = []
+    kept: list[StoredJob] = []
+    with db.transaction():
+        for job, advert in zip(rows, fetched, strict=True):
+            if advert.apply_type is not None:
+                db.set_apply_link(job.key, advert.url, advert.apply_type)
+            if advert.description and advert.description != job.description:
+                db.set_description(job.key, advert.description)
+            kept.append(job)
+            requests.append((screening_engine.QUESTIONS, screening_engine.build_state(job, advert.description)))
+
+    results = http.run(lambda gateway: decisions.decide_many(gateway, requests)) if requests else []
+    total_cost = 0.0
+    saved = 0
+    with db.transaction():
+        for job, result in zip(kept, results, strict=True):
+            if isinstance(result, BaseException):
+                log.warning("jev error %s: %s", job.title, str(result)[:120])
+                continue
+            answers, cost = result
+            total_cost += cost
+            db.save_screening(job.key, screening_engine.combine(job.score, answers))
+            saved += 1
+    log.info("screened %d jobs, Jev cost $%.4f", len(rows), total_cost)
+
+    screened = db.screened_shortlist()
+    reports.write_screened(screening_engine.dedupe_screened(screened), total_screened=len(screened))
+    return saved
+
+
+def tailor(
+    limit: int = 1000,
+    *,
+    store: job_store.JobStore | None = None,
+    documents=document_access,
+    decisions=decision_access,
+    reports=report_access,
+) -> int:
+    """Match every unmatched shortlisted advert to the base CV and render tailored PDFs. Returns the number matched."""
+    documents.check_assets()
+    base = documents.read_base_cv()
+    db = _store(store)
+    produced = _tailor_jobs(db, db.unmatched_shortlist(limit), base, documents, decisions)
+    reports.write_ats(db.matched_shortlist())
+    return len(produced)
+
+
+def tailor_job(
+    key: tuple[str, str],
+    *,
+    store: job_store.JobStore | None = None,
+    documents=document_access,
+    decisions=decision_access,
+    reports=report_access,
+) -> TailoredCv:
+    """One job's tailored CV (the MCP tool jobs_tailor_cv). Truthful-terms rules are the same as tailor()."""
+    documents.check_assets()
+    base = documents.read_base_cv()
+    db = _store(store)
+    job = db.find_job(key)
+    if job is None:
+        raise JobBotError(f"no job with id {key[0]}:{key[1]}; use jobs_search to find valid ids")
+    if job.status != "shortlist" or not job.screened:
+        raise JobBotError(
+            f"job {key[0]}:{key[1]} is not on the screened shortlist (status: {job.status}); only shortlisted jobs can be tailored"
+        )
+    produced = _tailor_jobs(db, [job], base, documents, decisions)
+    reports.write_ats(db.matched_shortlist())
+    if key not in produced:
+        raise JobBotError("no CV-relevant terms were found in this advert, so there is nothing to tailor")
+    return produced[key]
+
+
+def _tailor_jobs(db, jobs: list[StoredJob], base: str, documents, decisions) -> dict[tuple[str, str], TailoredCv]:
+    plans = []
+    for job in jobs:
+        required, nice = matching_engine.extract(screening_engine.with_spec(job.description, job.spec_text))
+        if required or nice:
+            plans.append((job, required, nice, matching_engine.analyse(required, nice, base)))
+
+    # One concurrent batch: every candidate term of every job is fact-checked against the evidence.
+    checks = [(job, plan) for job, _, _, plan in plans if plan.candidates]
+    requests = [matching_engine.fact_check_request(plan.candidates) for _, plan in checks]
+    results = http.run(lambda gateway: decisions.decide_many(gateway, requests)) if requests else []
+    supported: dict[tuple[str, str], list[str]] = {}
+    cost = 0.0
+    for (job, plan), result in zip(checks, results, strict=True):
+        if isinstance(result, BaseException):
+            log.warning("jev failed: %s", str(result)[:100])
+            supported[job.key] = []
+            continue
+        answers, _ = result
+        cost += FACT_CHECK_COST
+        supported[job.key] = matching_engine.supported_terms(answers, plan.candidates)
+
+    produced: dict[tuple[str, str], TailoredCv] = {}
+    for index, (job, required, nice, plan) in enumerate(plans, 1):
+        added = supported.get(job.key, [])
+        markdown, _family = matching_engine.tailor(base, job.title, added, plan.wanted)
+        tailored_score = matching_engine.score(required, nice, markdown)[0]
+        pdf, final_markdown = _render_fitting(documents, markdown, documents.pdf_path_for(job.company, job.title))
+        match = Match(
+            base_score=plan.base_score,
+            tailored_score=tailored_score,
+            added_terms=added,
+            gaps=plan.gaps,
+            required=required,
+            nice=nice,
+            pdf_path=str(pdf) if pdf else None,
+        )
+        with db.transaction():
+            db.save_match(job.key, match)
+        log.info(
+            "%d/%d %3d%% -> %3d%%  %s | %s  +%d true terms, %d gaps",
+            index, len(plans), plan.base_score, tailored_score, job.title[:55], job.company, len(added), len(plan.gaps),
+        )  # fmt: skip
+        produced[job.key] = TailoredCv(job_key=job.key, markdown=final_markdown, match=match, pdf_path=match.pdf_path)
+    log.info("tailor done, Jev cost $%.4f", cost)
+    return produced
+
+
+def _render_fitting(documents, markdown: str, pdf_path: Path) -> tuple[Path | None, str]:
+    """Render the first variant that fits the page limit. Returns (pdf or None, the markdown that was rendered last)."""
+    final = markdown
+    try:
+        for variant in matching_engine.page_fit_variants(markdown):
+            final = variant
+            pages = documents.render_pdf(variant, pdf_path)
+            if pages <= CV_PAGE_LIMIT:
+                break
+        else:
+            log.warning("still >%d pages: %s", CV_PAGE_LIMIT, pdf_path.name)
+        if not documents.extract_text(pdf_path).strip():
+            log.warning("ATS self-check: no extractable text in %s", pdf_path.name)
+        return pdf_path, final
+    except RenderError as exc:
+        log.warning("render failed: %s", exc)
+        return None, final
+
+
+def pick(
+    today: str | None = None,
+    *,
+    store: job_store.JobStore | None = None,
+    reports=report_access,
+) -> list[Pick]:
+    """Choose today's applications from the eligible pools and record them."""
+    today = today or date.today().isoformat()
+    db = _store(store)
+    exploit, explore = selection_engine.eligible(db.load_all_jobs(), db.application_keys())
+    stats = selection_engine.arm_stats(db.outcomes_by_arm())
+    picks = selection_engine.draw(exploit, explore, stats, today)
+    with db.transaction():
+        db.insert_picks(picks, today)
+    reports.write_today(today, picks, len(exploit), len(explore))
+    pools = {name: sum(1 for p in picks if p.pool == name) for name in (selection_engine.POOL_BEST, selection_engine.POOL_POT_LUCK)}
+    log.info(
+        "picked %d: %s | candidates: %d best, %d pot luck | arms with data: %d",
+        len(picks), pools, len(exploit), len(explore), len(stats),
+    )  # fmt: skip
+    return picks
