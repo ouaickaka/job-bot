@@ -434,3 +434,39 @@ def test_parse_raw_reads_back_what_the_fetch_archived():
     assert message.msg_id == "<invite@acme>" and message.sender == "hr@acme.co.uk"
     assert [a.filename for a in message.attachments] == ["invite.ics"]
     assert reply_engine.attachment_kind("invite.ics", "text/calendar") == "ics"
+
+
+def test_migrate_legacy_accepts_the_original_script_schema(tmp_path):
+    """The first scripts' jobs.db lacked later columns (spec_text, replies.attachments...); migration must still work."""
+    import sqlite3
+
+    from jobbot.managers import ops_manager
+    from jobbot.resource_access import job_store
+
+    legacy = tmp_path / "jobs.db"
+    con = sqlite3.connect(legacy)
+    con.execute(
+        "create table jobs(source text, ext_id text, title text, company text, location text, url text, salary_lo real,"
+        " salary_hi real, salary_text text, posted text, apply_type text, score int, status text, first_seen text,"
+        " description text, jev_location real, jev_seniority text, jev_fit real, jev_redflag real, final_score real,"
+        " screened_at text, ats_required text, ats_score int, ats_score_tailored int, ats_missing_true text, ats_gaps text,"
+        " tailored_cv text, ats_at text, primary key(source, ext_id))"
+    )
+    con.execute(
+        "insert into jobs(source, ext_id, title, company, location, url, apply_type, score, status, first_seen, description)"
+        " values('linkedin','1','Senior AI Engineer','Acme','United Kingdom (Remote)','u','linkedin_easy_apply',90,'shortlist','2026-12-01','advert')"
+    )
+    con.execute(
+        "create table applications(source text, ext_id text, arm text, pool text, theta real, planned_on text, applied_on text,"
+        " outcome text, outcome_on text, primary key(source, ext_id))"
+    )
+    con.execute(
+        "insert into applications(source, ext_id, arm, pool, planned_on, applied_on) values('linkedin','1','a','manual','2026-12-09','2026-12-09')"
+    )
+    con.commit()
+    con.close()
+    warehouse = job_store.JobStore(tmp_path / "warehouse.db")
+    first = ops_manager.migrate_legacy(legacy, warehouse=warehouse)
+    second = ops_manager.migrate_legacy(legacy, warehouse=warehouse)
+    assert first["warehouse"]["jobs"] == 1 and first["warehouse"]["applications"] == 1
+    assert second["warehouse"] == first["warehouse"]  # idempotent

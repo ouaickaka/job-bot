@@ -105,6 +105,13 @@ class LegacySnapshot:
     replies: list[dict[str, Any]] = field(default_factory=list)
 
 
+class _LegacyRow(dict):
+    """A legacy row: columns added after the original scripts (spec_text, attachments, bonus...) read as None."""
+
+    def __missing__(self, key: str) -> None:
+        return None
+
+
 def read_legacy(path: Path) -> LegacySnapshot:
     uri = f"{Path(path).resolve().as_uri()}?mode=ro"
     conn = sqlite3.connect(uri, uri=True)
@@ -113,7 +120,7 @@ def read_legacy(path: Path) -> LegacySnapshot:
 
         def rows(table: str) -> list[dict[str, Any]]:
             exists = conn.execute("select 1 from sqlite_master where type='table' and name=?", (table,)).fetchone()
-            return [dict(r) for r in conn.execute(f"select * from {table} order by rowid")] if exists else []
+            return [_LegacyRow(dict(r)) for r in conn.execute(f"select * from {table} order by rowid")] if exists else []
 
         return LegacySnapshot(jobs=rows("jobs"), applications=rows("applications"), replies=rows("replies"))
     finally:
