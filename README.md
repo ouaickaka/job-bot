@@ -5,8 +5,8 @@ matches it to the CV without inventing experience, renders a tailored PDF, picks
 Thompson sampling, and reads job replies from the inbox read-only. An MCP server lets an AI assistant review and act
 on the same data.
 
-**Safety:** answers are truthful only; LinkedIn is capped; the mailbox is read-only; nothing submits applications or
-sends email.
+**Safety:** answers are truthful only; LinkedIn is capped; the mailbox is read-only; an application is sent only after the
+user approves its answers (`jobbot apply --submit` or the `jobs_apply` tool), and nothing sends email.
 
 ## Setup
 
@@ -46,6 +46,7 @@ and `utilities/config.py`.
 | `jobbot replies [--days 14] [--dry]` | read job mail (read-only) and classify it |
 | `jobbot daily` | discover, screen, ats, pick, then replies, outcomes, learning; prints per-step timings |
 | `jobbot rebuild [--from bronze\|silver] [--refresh-decisions]` | recompute silver and gold offline from the raw store (no network) |
+| `jobbot apply [--dry-run \| --submit] [--route R] [--job ID] [--check-routes] [--login ROUTE]` | fill application forms (a dry run by default, which submits nothing) or submit those that pass every gate; `--check-routes` runs one dry run per route |
 | `jobbot migrate-legacy` | convert a pre-medallion `data/jobs.db` into the warehouse, once; idempotent; the old file is only read |
 | `jobbot prune [--days N]` | delete raw payloads older than N days (default 90); keeps mail and attachments linked to applications |
 | `jobbot mcp [--http --port 8765]` | MCP server: stdio by default, or Streamable HTTP on 127.0.0.1 |
@@ -60,7 +61,7 @@ and it costs money. See [docs/architecture.md](docs/architecture.md) for the lay
 `warehouse.db` (silver and gold: jobs, sources, screenings, matches, applications, replies), `bronze/` (every raw
 payload, gzip, content addressed, with `bronze/manifest.db`), `shortlist.md`, `screened.md`, `ats.md`, `today.md`,
 `learning.md`, `replies.md`, `cvs/` (tailored PDFs and their markdown), `attachments/` (job-related mail attachments),
-`ats_slugs.json`, `last_run.json` (timings of the last run), `problems.jsonl` (problems reported through the MCP server, one JSON line each). A pre-medallion `jobs.db` is read once by
+`ats_slugs.json`, `last_run.json` (timings of the last run), `problems.jsonl` (problems reported through the MCP server, one JSON line each), `applications/<source>-<ext_id>/` (per job: `run.json` with every question, answer and its source; `evidence.json` after a submit; screenshots; `submitting.json` while a submit is in progress). While `data/STOP` exists, nothing is submitted. A pre-medallion `jobs.db` is read once by
 `migrate-legacy`; the bot refuses to start on it until that has run.
 
 ## Costs
@@ -71,6 +72,9 @@ payload, gzip, content addressed, with `bronze/manifest.db`), `shortlist.md`, `s
 - Jev decisions are cached in bronze by request, so an identical request (a rerun, or a rebuild) costs nothing.
 - LinkedIn: at most 66 search calls and two in flight per run, with 1.5 s spacing; a 429 backs off 20 s. At most 8 LinkedIn
   picks a day (the daily plan holds 5 picks, so the cap does not bind).
+- Apply: a dry run asks the model for the form's choices and a fact-check of each written answer (planning figure as for
+  screening) and a chat completion per open question. Submissions are capped at 5 a day and 8 through LinkedIn
+  (`config.toml [apply]`), with a random 30 to 120 s pause between two submissions.
 - Adzuna, Reed and the company boards have no per-call cost on the keys used here.
 
 ## Safety rules
@@ -87,7 +91,7 @@ payload, gzip, content addressed, with `bronze/manifest.db`), `shortlist.md`, `s
 ## MCP
 
 Tools: `jobs_search`, `jobs_get`, `jobs_today`, `jobs_applications`, `jobs_insights`, `jobs_tailor_cv`, `jobs_run`,
-`jobs_record`, `jobs_report_problem`. Resources: `jobbot://reports/{name}`, `jobbot://cv/base`,
+`jobs_record`, `jobs_apply`, `jobs_report_problem`. Resources: `jobbot://reports/{name}`, `jobbot://cv/base`,
 `jobbot://cv/tailored/{job_id}`, and `skill://<name>/SKILL.md`. Prompts: `daily_review`, `interview_prep`. Skills:
 `jobs-daily-review`, `jobs-triage-replies`, `jobs-interview-prep`, `jobs-truthful-tailoring`.
 
@@ -168,4 +172,6 @@ in-process: a 2025-11-25 client for the handshake paths and a 2026-07-28 client 
 - MCP wiring of `rebuild` (the shared steps exist; see docs/architecture.md).
 - File uploads: a documented, disabled contract only (see docs/mcp-usage.md). No tool accepts uploads yet.
 - Tasks that survive a restart (runs live in memory for one hour).
-- Submitting applications (no tool exists by design; the contract is in `resource_access/application_access.py`).
+- Route adapters for application forms. The apply step (engine, manager, `jobbot apply`, `jobs_apply`) and the route registry
+  exist, but no route is registered yet, so every advert is applied to by hand (status `manual`). Browser routes go in
+  `resource_access/applications/`, the only package allowed to import playwright.

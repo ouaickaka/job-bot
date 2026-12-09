@@ -71,6 +71,8 @@ Put these facts in the text when they change a decision. They come from `config.
 | Search | a few minutes; about $0.00002 per job screened (the planning figure) | `search_manager.JEV_COST_PER_JOB` |
 | Tracking | minutes; a few pence of OpenRouter credit | README "Costs" |
 | Reply window | 14 days | `query_manager.REPLY_WINDOW_DAYS` |
+| Applications | 5 submitted a day, 8 of them LinkedIn; a random 30 to 120 s pause between two submissions | `config.toml [apply]`, `selection_engine.DAILY_TOTAL`, `LINKEDIN_CAP` |
+| Apply answers | Jev choices and writer fact-checks are used only at confidence 0.9 or more | `application_engine.CONFIDENCE_FLOOR` |
 | Task lifetime | one hour; a restart clears tasks | `mcp_runs.TASK_TTL_MS` |
 
 The brief quoted "$0.01–0.05" for a search. The code's figure is $0.00002 per job, so a search of 400 screened jobs costs

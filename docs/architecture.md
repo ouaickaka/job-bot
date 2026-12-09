@@ -8,12 +8,12 @@ Clients         clients/cli.py  ·  clients/mcp_server.py (tools, prompts, resou
                 clients/mcp_runs.py (run registry, single flight)  ·  clients/mcp_extensions.py (tasks, skills wire shapes)
                 clients/steps.py (shared sequencing)  ·  clients/skills/*/SKILL.md (content served over MCP)
    │  call managers only (the MCP SDK is imported by clients/ and nothing else)
-Managers        managers/search_manager.py  ·  tracking_manager.py  ·  query_manager.py  ·  ops_manager.py
+Managers        managers/search_manager.py  ·  tracking_manager.py  ·  query_manager.py  ·  ops_manager.py  ·  apply_manager.py
    │  call engines and resource access; never each other
-Engines         engines/filtering · screening · matching · selection · reply · search · disclosure · answer_prompt
+Engines         engines/filtering · screening · matching · selection · reply · search · disclosure · answer_prompt · application
    │  pure: no I/O
 ResourceAccess  resource_access/postings_access (+ postings/*) · advert · decision · mailbox · attachment
-                · document · report · problem · raw_store (bronze) · identity + job_store (silver, gold) · application (placeholder)
+                · document · report · problem · raw_store (bronze) · identity + job_store (silver, gold) · application (route registry, per-job files; browser routes in applications/)
    │
 Utilities       utilities/config · http (incl. the network policy) · logging    (usable by every layer)
 Contracts       contracts.py                              (plain dataclasses between layers)
@@ -23,7 +23,7 @@ Resources       APIs, job boards, OpenRouter, iCloud IMAP, sqlite file, filesyst
 `tests/test_architecture_and_cli.py` reads the import graph and fails when a layer calls upward or sideways, when a
 module outside `clients/` imports the MCP SDK, and when SQLite or IMAP are used outside their one module. It also checks that only
 the two storage modules (`job_store.py`, `raw_store.py`) import sqlite3, that identity rules stay inside the warehouse, and that
-managers may read bronze but never write it.
+managers may read bronze but never write it, and that only `resource_access/applications/` may import playwright.
 
 ## Volatility map
 
@@ -32,12 +32,15 @@ managers may read bronze but never write it.
 | Job sources and their APIs (Adzuna, Reed, Jooble, Greenhouse/Lever/Ashby) | `resource_access/postings/*.py`, `postings_access.fetch_postings` | one adapter file and `config.toml` (its `parse_recorded` must replay what its `fetch` records) |
 | LinkedIn public search markup, rate limits | `postings/linkedin_public.py`, `advert_access._linkedin` | those two files |
 | Full advert fetching per site | `resource_access/advert_access.py` | one file |
-| AI provider, model, data-handling policy | `resource_access/decision_access.py` | one file |
+| AI provider, model, data-handling policy (decisions and the apply writer) | `resource_access/decision_access.py` | one file |
 | Screening questions, score formula, status thresholds | `engines/screening_engine.py` | one file |
 | Filtering rules and scoring weights | `engines/filtering_engine.py` | one file |
 | ATS vocabulary, synonyms, known gaps, headline families | `engines/matching_engine.py` | one file |
 | Truthful-tailoring rules and the two-page policy | `engines/matching_engine.py` (`tailor`, `page_fit_variants`) | one file |
 | Free-text application answer prompt (sections, rules, length limit, examples) | `engines/answer_prompt.py` | one file |
+| Apply: answer bank rules, years by topic, equal-opportunity handling, Jev and writer thresholds (0.9), the submit gate | `engines/application_engine.py` | one file |
+| Apply: caps and submit pause (`daily_total`, `linkedin_daily`, `delay_seconds`) | `config.toml [apply]`, read by `selection_engine` and `apply_manager` | those |
+| Apply: contact details and the truthful answers | `config.toml [profile]`, `[answers]` | that file |
 | CV rendering and page count | `resource_access/document_access.py` | one file |
 | Bandit strategy: pools, arms, caps, prior | `engines/selection_engine.py` | one file |
 | Which mail is job mail; reply classification; outcome mapping | `engines/reply_engine.py` | one file |
@@ -67,7 +70,8 @@ managers may read bronze but never write it.
 | Prompt conventions for every model-facing text | `docs/prompting.md` | one page |
 | Command-line interface | `clients/cli.py` | one file |
 | Personal values, paths, secret locations | `utilities/config.py`, `config.toml` | those two |
-| Apply channels (future) | `resource_access/application_access.py` (contract only, not implemented) | new adapter, no manager change |
+| Apply routes (an employer's form, a job board's form) | `resource_access/application_access.py` (protocol, registry, per-job files) and one adapter per route in `resource_access/applications/` | the adapter and its `register`; no manager change |
+| Apply sequence: route, open, read, answer, fill, screenshot, gated submit, records | `managers/apply_manager.py` | one file |
 
 ## Medallion layers (bronze → silver → gold)
 
@@ -76,7 +80,7 @@ Data moves through three layers, all inside ResourceAccess. Managers and engines
 
 | Layer | Holds | Where | Rules |
 |---|---|---|---|
-| **Bronze** (raw) | every external payload exactly as received: posting responses per source and query, advert pages and JSON, Jev and Clairic requests with their answers, job mail as RFC822, attachments | `data/bronze/<kind>/<source>/<YYYY-MM-DD>/<sha256>.<ext>.gz` and the manifest `data/bronze/manifest.db` (table `bronze`) | append only; content addressed (identical payloads stored once); gzip with mtime 0; the only delete is `prune` |
+| **Bronze** (raw) | every external payload exactly as received: posting responses per source and query, advert pages and JSON, Jev and Clairic requests with their answers, writer requests, job mail as RFC822, attachments, apply run records | `data/bronze/<kind>/<source>/<YYYY-MM-DD>/<sha256>.<ext>.gz` and the manifest `data/bronze/manifest.db` (table `bronze`) | append only; content addressed (identical payloads stored once); gzip with mtime 0; the only delete is `prune` |
 | **Silver** (cleaned) | `jobs` (one row per canonical job), `job_sources` (one row per source posting, linked by `job_id`), `replies`, `reply_attachments` | `data/warehouse.db` | deduplicated and conformed; rebuildable from bronze; upserts only, never deleted by a rebuild |
 | **Gold** (business-ready) | `screenings` (Jev), `matches` (ATS and the tailored CV path), `applications` (picks, applied dates, outcomes), `arm_stats` (the bandit table) | `data/warehouse.db` | keyed by the posting the decision was made for; recomputed by `rebuild` |
 
@@ -87,7 +91,9 @@ more, and `jobbot migrate-legacy` reads it once, read-only.
 
 - **Kinds:** `posting` (a search response, keyed by its query), `advert` (an advert page or JSON, keyed by the job's
   `ext_id`), `decision` and `extraction` (the Jev and Clairic request with its answer), `email` (a job mail, raw RFC822,
-  keyed by its Message-ID), `attachment` (the bytes of a mail attachment).
+  keyed by its Message-ID), `attachment` (the bytes of a mail attachment), `writing` (the writer's request and its answer,
+  so a dry run and the submit after it send the same words) and `application` (every apply run record, keyed by job, mode
+  and time).
 - **Recording happens before parsing.** Each adapter writes the response first (`raw_store.record`), then parses it.
   Mail is archived as soon as it is accepted as job mail, before any decision is made about it.
 - **Secrets are never recorded.** A record keeps only the non-secret request identity (`request_meta.query`). API keys
@@ -150,6 +156,13 @@ bronze". `--refresh-decisions` allows only `openrouter`.
 
 ## Use cases and call chains
 
+**Apply (`jobbot apply`, `jobs_apply`):** `cli._apply` or `mcp_server.jobs_apply` → `apply_manager.dry_run` or `submit` →
+for each job: `application_access.select_route` (none means `manual`), the route's `open`, `read_questions`,
+`application_engine.resolve`, then `decision_access.decide` (Jev choices) and `decision_access.write` plus a fact-check
+(writer answers), `fill`, `screenshot`; in submit mode the gate (`application_engine.refusal`), `submit`, then
+`job_store.record_submission`. Each run is recorded by `application_access.write_run` (`run.json` and bronze).
+`check_routes` runs one dry run per route. `view_of` gives a client the redacted, bounded version of a run.
+
 **Daily (`jobbot daily`):** `cli._daily` → `steps.daily_steps` → then for each step a manager use case:
 
 - `search_manager.discover` → `postings_access.fetch_postings` (async, bounded per host; each response recorded in
@@ -190,6 +203,8 @@ background thread (`mcp_runs`), so a task-capable client gets a handle at once.
 | `jobs_run` (pick) | `steps.pick_steps` | `selection_engine` | `picks`, `data/` | no (no spend) |
 | `jobs_record` (applied) | `tracking_manager.mark_applied` | `selection_engine` | applications table | no |
 | `jobs_record` (outcome) | `tracking_manager.set_outcome` | `selection_engine` | applications table | yes |
+| `jobs_apply` (dry run) | `apply_manager.dry_run` (then `view_of`) | `application_engine`, `decision_access` (Jev, writer) | `data/applications`, bronze | no |
+| `jobs_apply` (submit) | `apply_manager.submit` after `check_submit_allowed` | `application_engine` (gate) | `data/applications`, the applications table | yes: approval per application (or `confirm=true`) |
 | `jobs_report_problem` | `ops_manager.record_problem` | `disclosure_engine` | `data/problems.jsonl` | no |
 
 Resources: `jobbot://reports/{name}`, `jobbot://cv/base`, `jobbot://cv/tailored/{job_id}`, and `skill://<name>/SKILL.md`
@@ -233,5 +248,6 @@ The warehouse schema is created idempotently on connect (`CREATE ... IF NOT EXIS
   the tool is not registered until the host's upload extension ships and `attachment_access` can parse the file.
 - **`jobs_run` task `rebuild`**: the shared steps exist (`steps.rebuild_steps`); wiring is one entry in the MCP task list,
   run under `http.use_policy(Policy(offline=True))` as `cli._rebuild` does.
-- **Apply step**: `application_access.py` holds the contract; `submit` must ask for confirmation before any submission.
+- **Route adapters**: the apply step is built (engine, manager, CLI, MCP tool, caps, kill switch, evidence) but no route is
+  registered, so every advert is applied to by hand. A browser adapter goes in `resource_access/applications/`.
 - **Tasks across restarts**: runs live in memory. A durable store is a storage change and waits for the bronze layer.

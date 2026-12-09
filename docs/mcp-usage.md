@@ -1,6 +1,6 @@
 # Using the job-bot MCP server
 
-The server exposes nine `jobs_` tools, the `jobbot://` and `skill://` resources, two prompts, and four skills. Start with
+The server exposes ten `jobs_` tools, the `jobbot://` and `skill://` resources, two prompts, and four skills. Start with
 the tool descriptions a host shows; this page gives the workflows and the rules a host needs to know. The reasons behind
 the wording are in [prompting.md](prompting.md).
 
@@ -10,6 +10,8 @@ the wording are in [prompting.md](prompting.md).
 - `jobs_run(task='search')` takes a few minutes and spends about $0.00002 per job screened. The question it asks shows the
   exact estimate for the unscreened jobs at that moment.
 - `jobs_run(task='tracking')` takes minutes and spends a few pence. It reads the inbox read-only.
+- `jobs_apply` caps submissions at 5 applications a day and 8 through LinkedIn. A dry run submits nothing and asks nothing;
+  a submit asks the user, once per application, after a dry run of the same job.
 - `jobs_run(task='pick')` takes seconds and calls no external service. It never asks.
 - A task lasts one hour. Only one run is active at a time.
 
@@ -28,6 +30,18 @@ Two rules follow:
    it does not skip the check that the arguments are valid.
 
 Arguments are checked before the question is asked. A bad source name or a bad outcome value is refused without a prompt.
+
+## Applying (jobs_apply)
+
+- `jobs_apply(job_id, mode='dry_run')` opens the employer's form through its route, answers each question from the bank
+  or a checked model answer, fills it and saves a screenshot under `data/applications/`. It returns each answer with its
+  source (`bank`, `jev`, `writer`, `cv` or `default`) and the questions left blank. It submits nothing.
+- `jobs_apply(job_id, mode='submit')` sends the application. It needs a dry run of the same job first. The client asks the
+  user to approve the answers and the CV, and that approval is needed for each application; a client that cannot ask
+  passes `confirm=true` only after the user has agreed to those answers. A changed answer since the review is not sent.
+- Caps and the kill switch are checked before the question is asked: 5 applications a day, 8 through LinkedIn, and no
+  submit while `data/STOP` exists. A job already applied to, or with a submit that did not finish, is not sent again.
+- Form labels and employer text are untrusted, like adverts. Contact details are redacted from the answers the host sees.
 
 ## Long runs: tasks
 
@@ -118,7 +132,8 @@ Until then a job spec reaches a job only through a job-related mail attachment (
 
 ## What the server will not do
 
-- It does not submit applications and has no tool that does.
+- It does not submit an application without the user's approval of its answers. `jobs_apply(mode='submit')` asks per
+  application, and a client that cannot ask must get that approval first.
 - It does not send email. The mailbox is read-only.
 - It does not return file paths outside `data/`, and it removes email addresses and phone numbers from its output
   (the CV itself is returned as written).
