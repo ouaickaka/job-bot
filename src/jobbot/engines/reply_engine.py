@@ -116,6 +116,19 @@ def resolve_outcome(app: ApplicationRecord, replies: list[Reply], today: str) ->
     return None
 
 
+def linked_to_application(reply: Reply, applications: list[ApplicationRecord]) -> bool:
+    """Whether a reply belongs to an application: the applied company is named in it, on or after the applied date.
+
+    Retention (prune) keeps the raw mail of linked replies; the matching is the same as resolve_outcome's.
+    """
+    haystack = re.sub(r"[^a-z0-9]", "", f"{reply.company or ''} {reply.sender} {reply.subject}".lower())
+    for app in applications:
+        company = re.sub(r"[^a-z0-9]", "", app.company.lower())
+        if company and len(company) > MIN_COMPANY_LENGTH and company in haystack and reply.received[:10] >= app.applied_on:
+            return True
+    return False
+
+
 def classification_state(message: MailMessage, attachment_notes: list[str]) -> dict:
     email = message.body[:4000]
     if attachment_notes:

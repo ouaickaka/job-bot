@@ -10,7 +10,7 @@ import logging
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from jobbot.contracts import JobBotError, Match, Pick, StoredJob, TailoredCv, is_applied
+from jobbot.contracts import JobBotError, Match, OfflineError, Pick, StoredJob, TailoredCv, is_applied
 from jobbot.engines import filtering_engine, matching_engine, screening_engine, selection_engine
 from jobbot.resource_access import advert_access, decision_access, document_access, job_store, postings_access, report_access
 from jobbot.resource_access.document_access import RenderError
@@ -94,10 +94,15 @@ def screen(
     adverts=advert_access,
     decisions=decision_access,
     reports=report_access,
+    rescreen: bool = False,
 ) -> int:
-    """Fetch full adverts, ask Jev about each shortlisted job, and store the screening. Returns jobs saved."""
+    """Fetch full adverts, ask Jev about each shortlisted job, and store the screening. Returns jobs saved.
+
+    rescreen=True (rebuild) covers every job that passed the filter gate, screened or not, and overwrites a screening only
+    when a fresh answer exists. A job whose answer is missing keeps its stored screening.
+    """
     db = _store(store)
-    rows = db.unscreened_shortlist(limit)
+    rows = db.shortlist_for_rescreen(limit) if rescreen else db.unscreened_shortlist(limit)
     fetched = http.run(lambda gateway: adverts.fetch_adverts(gateway, rows)) if rows else []
 
     requests: list[tuple[dict, dict]] = []
@@ -114,8 +119,12 @@ def screen(
     results = http.run(lambda gateway: decisions.decide_many(gateway, requests)) if requests else []
     total_cost = 0.0
     saved = 0
+    not_in_bronze = 0
     with db.transaction():
         for job, result in zip(kept, results, strict=True):
+            if isinstance(result, OfflineError):
+                not_in_bronze += 1
+                continue
             if isinstance(result, BaseException):
                 log.warning("jev error %s: %s", job.title, str(result)[:120])
                 continue
@@ -123,7 +132,9 @@ def screen(
             total_cost += cost
             db.save_screening(job.key, screening_engine.combine(job.score, answers))
             saved += 1
-    log.info("screened %d jobs, Jev cost $%.4f", len(rows), total_cost)
+    log.info("screened %d of %d jobs, Jev cost $%.4f", saved, len(rows), total_cost)
+    if not_in_bronze:
+        log.info("%d screenings have no recorded answer in bronze and kept their stored result", not_in_bronze)
 
     screened = db.screened_shortlist()
     reports.write_screened(screening_engine.dedupe_screened(screened), total_screened=len(screened))
@@ -137,12 +148,17 @@ def tailor(
     documents=document_access,
     decisions=decision_access,
     reports=report_access,
+    rescreen: bool = False,
 ) -> int:
-    """Match every unmatched shortlisted advert to the base CV and render tailored PDFs. Returns the number matched."""
+    """Match every unmatched shortlisted advert to the base CV and render tailored PDFs. Returns the number matched.
+
+    rescreen=True (rebuild) re-matches every shortlisted job. A job whose fact-check is missing keeps its stored match.
+    """
     documents.check_assets()
     base = documents.read_base_cv()
     db = _store(store)
-    produced = _tailor_jobs(db, db.unmatched_shortlist(limit), base, documents, decisions)
+    candidates = db.rematch_candidates(limit) if rescreen else db.unmatched_shortlist(limit)
+    produced = _tailor_jobs(db, candidates, base, documents, decisions, skip_on_failure=rescreen)
     reports.write_ats(db.matched_shortlist())
     return len(produced)
 
@@ -173,7 +189,9 @@ def tailor_job(
     return produced[key]
 
 
-def _tailor_jobs(db, jobs: list[StoredJob], base: str, documents, decisions) -> dict[tuple[str, str], TailoredCv]:
+def _tailor_jobs(
+    db, jobs: list[StoredJob], base: str, documents, decisions, *, skip_on_failure: bool = False
+) -> dict[tuple[str, str], TailoredCv]:
     plans = []
     for job in jobs:
         required, nice = matching_engine.extract(screening_engine.with_spec(job.description, job.spec_text))
@@ -185,9 +203,13 @@ def _tailor_jobs(db, jobs: list[StoredJob], base: str, documents, decisions) -> 
     requests = [matching_engine.fact_check_request(plan.candidates) for _, plan in checks]
     results = http.run(lambda gateway: decisions.decide_many(gateway, requests)) if requests else []
     supported: dict[tuple[str, str], list[str]] = {}
+    skipped: set[tuple[str, str]] = set()
     cost = 0.0
     for (job, plan), result in zip(checks, results, strict=True):
         if isinstance(result, BaseException):
+            if skip_on_failure:
+                skipped.add(job.key)  # keep the stored match rather than overwrite it with one that lacks its terms
+                continue
             log.warning("jev failed: %s", str(result)[:100])
             supported[job.key] = []
             continue
@@ -196,6 +218,7 @@ def _tailor_jobs(db, jobs: list[StoredJob], base: str, documents, decisions) -> 
         supported[job.key] = matching_engine.supported_terms(answers, plan.candidates)
 
     produced: dict[tuple[str, str], TailoredCv] = {}
+    plans = [entry for entry in plans if entry[0].key not in skipped]
     for index, (job, required, nice, plan) in enumerate(plans, 1):
         added = supported.get(job.key, [])
         markdown, _family = matching_engine.tailor(base, job.title, added, plan.wanted)

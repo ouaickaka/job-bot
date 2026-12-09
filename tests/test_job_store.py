@@ -2,26 +2,31 @@
 
 import sqlite3
 
-from jobbot.contracts import Assessment, Pick, Reply
+import pytest
+
+from jobbot.contracts import Assessment, JobBotError, Pick, Reply
 from jobbot.resource_access.job_store import JobStore
 from tests.conftest import job, posting
 
 
-def test_a_legacy_database_is_migrated_in_place_and_keeps_its_rows(tmp_path):
-    path = tmp_path / "legacy.db"
-    legacy = sqlite3.connect(path)
+def test_a_legacy_jobs_db_blocks_the_warehouse_until_it_is_migrated(data_dir):
+    data_dir.mkdir(parents=True, exist_ok=True)
+    legacy = sqlite3.connect(data_dir / "jobs.db")
     legacy.execute("create table jobs(source text, ext_id text, title text, status text, score int, primary key(source, ext_id))")
-    legacy.execute("insert into jobs values('adzuna','7','AI Engineer','shortlist',66)")
     legacy.commit()
     legacy.close()
 
-    store = JobStore(path)
-    found = store.find_job(("adzuna", "7"))
-    assert found is not None and found.title == "AI Engineer" and found.score == 66
-    columns = {row["name"] for row in store._conn.execute("pragma table_info(jobs)")}
-    assert {"jev_location", "ats_at", "spec_text"} <= columns
+    with pytest.raises(JobBotError, match="migrate-legacy"):
+        JobStore()  # the default path refuses to start on an un-migrated data/jobs.db
+    with JobStore(data_dir / "warehouse.db") as explicit:  # migrate-legacy opens the warehouse by explicit path
+        assert explicit.counts()["jobs"] == 0
+    assert (data_dir / "jobs.db").exists()  # the legacy file is never touched by the store
+
+
+def test_reopening_the_warehouse_is_a_no_op(store):
     store.close()
-    JobStore(path).close()  # a second migration is a no-op
+    JobStore(store.path).close()
+    JobStore(store.path).close()
 
 
 def test_insert_then_find_round_trips_the_contract(store):

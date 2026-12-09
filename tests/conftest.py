@@ -26,6 +26,20 @@ def no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(http, "pause", instant)
 
 
+@pytest.fixture(autouse=True)
+def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Every test writes under tmp_path/data (bronze, warehouse, reports, CVs). Never the repository's data/ folder.
+
+    Secrets point at an empty folder by default, so no test can read the owner's ~/.config/job-bot.
+    """
+    root = tmp_path / "data"
+    monkeypatch.setattr(config, "DATA_DIR", root)
+    monkeypatch.setattr(config, "CVS_DIR", root / "cvs")
+    monkeypatch.setattr(config, "ATTACHMENTS_DIR", root / "attachments")
+    monkeypatch.setattr(config, "SECRETS_DIR", tmp_path / "no-secrets")
+    return root
+
+
 @pytest.fixture
 def secrets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str, str], None]:
     """Write fake secret files into a temporary ~/.config/job-bot. Returns a setter: secrets(name, text)."""
@@ -39,23 +53,9 @@ def secrets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str, s
     return put
 
 
-@pytest.fixture(autouse=True)
-def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Every test writes under tmp_path/data (bronze, reports, CVs). Never the repository's data/ folder.
-
-    Secrets point at an empty folder by default, so no test can read the owner's ~/.config/job-bot.
-    """
-    root = tmp_path / "data"
-    monkeypatch.setattr(config, "DATA_DIR", root)
-    monkeypatch.setattr(config, "CVS_DIR", root / "cvs")
-    monkeypatch.setattr(config, "ATTACHMENTS_DIR", root / "attachments")
-    monkeypatch.setattr(config, "SECRETS_DIR", tmp_path / "no-secrets")
-    return root
-
-
 @pytest.fixture
 def store(data_dir: Path) -> JobStore:
-    db = JobStore(data_dir / "jobs.db")
+    db = JobStore(config.warehouse_path())
     yield db
     db.close()
 

@@ -12,6 +12,7 @@ from datetime import date
 from jobbot.clients import steps
 from jobbot.contracts import JobBotError
 from jobbot.managers import ops_manager, search_manager, tracking_manager
+from jobbot.utilities import config, http
 from jobbot.utilities.logging import configure
 
 log = logging.getLogger("jobbot")
@@ -40,6 +41,21 @@ def build_parser() -> argparse.ArgumentParser:
     replies.add_argument("--dry", action="store_true", help="list job-related mail without classifying or storing it")
 
     commands.add_parser("daily", help="discover, screen, ats, pick, then replies, outcomes and learning")
+
+    rebuild = commands.add_parser("rebuild", help="recompute silver and gold offline from bronze (no network)")
+    rebuild.add_argument("--from", dest="layer", choices=("bronze", "silver"), default="bronze",
+                         help="bronze: replay the raw store into silver first (default); silver: start from silver")  # fmt: skip
+    rebuild.add_argument(
+        "--refresh-decisions",
+        action="store_true",
+        help="ignore the decision cache and ask Jev again (the only network call a rebuild makes; costs money)",
+    )
+
+    commands.add_parser("migrate-legacy", help="convert a pre-medallion data/jobs.db into the warehouse (read-only on the old file)")
+
+    prune = commands.add_parser("prune", help="delete bronze payloads older than N days (linked emails and attachments are kept)")
+    prune.add_argument("--days", type=int, default=None,
+                       help=f"keep this many days (default {config.STORAGE['bronze_retention_days']}, from config.toml)")  # fmt: skip
 
     mcp = commands.add_parser("mcp", help="run the MCP server for AI hosts (stdio by default)")
     mcp.add_argument("--http", action="store_true", help="Streamable HTTP on 127.0.0.1 instead of stdio")
@@ -76,6 +92,14 @@ def _dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         tracking_manager.ingest_replies(args.days, args.dry)
     elif args.command == "daily":
         return _daily()
+    elif args.command == "rebuild":
+        return _rebuild(args.layer, args.refresh_decisions)
+    elif args.command == "migrate-legacy":
+        report = ops_manager.migrate_legacy()
+        _print_migration(report)
+    elif args.command == "prune":
+        report = ops_manager.prune_bronze(args.days)
+        log.info("prune: %s", report)
     elif args.command == "mcp":
         from jobbot.clients import mcp_server
 
@@ -107,3 +131,26 @@ def _run(name: str, plan: list[steps.Step]) -> int:
 
 def _daily() -> int:
     return _run("daily", steps.daily_steps())
+
+
+def _rebuild(layer: str, refresh_decisions: bool) -> int:
+    """Offline by policy: only Jev may be called, and only with --refresh-decisions. Everything else reads bronze."""
+    policy = http.Policy(
+        offline=True,
+        allow=frozenset({"openrouter"}) if refresh_decisions else frozenset(),
+        refresh_decisions=refresh_decisions,
+    )
+    with http.use_policy(policy):
+        return _run("rebuild", steps.rebuild_steps(layer))
+
+
+def _print_migration(report: dict) -> None:
+    legacy, warehouse = report["legacy"], report["warehouse"]
+    log.info(
+        "legacy: %d jobs (%d shortlisted), %d applications, %d replies | warehouse: %d canonical jobs from %d sources "
+        "(%d shortlisted), %d applications, %d replies",
+        legacy["jobs"], legacy["shortlisted"], legacy["applications"], legacy["replies"],
+        warehouse["jobs"], warehouse["sources"], warehouse["shortlisted"], warehouse["applications"], warehouse["replies"],
+    )  # fmt: skip
+    if report["applications_without_a_posting"]:
+        log.warning("%d applications had no matching posting and were not carried over", report["applications_without_a_posting"])

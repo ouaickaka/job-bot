@@ -8,9 +8,9 @@ from __future__ import annotations
 import logging
 from datetime import date
 
-from jobbot.contracts import JobBotError, MailMessage, Reply
+from jobbot.contracts import JobBotError, MailMessage, Reply, StoredAttachment
 from jobbot.engines import reply_engine, selection_engine
-from jobbot.resource_access import attachment_access, decision_access, document_access, job_store, mailbox_access, report_access
+from jobbot.resource_access import attachment_access, decision_access, document_access, job_store, mailbox_access, raw_store, report_access
 
 log = logging.getLogger(__name__)
 
@@ -31,7 +31,7 @@ def ingest_replies(
 ) -> int:
     """Store the job-related mail of the last `days` days. dry=True only lists what would be read."""
     db = _store(store)
-    targets = reply_engine.target_names(db.applied_companies(), document_access.read_manual_application_log())
+    targets = _targets(db)
 
     def wants_message(message: MailMessage) -> bool:
         return not db.has_reply(message.msg_id) and reply_engine.is_job_mail(message.from_header, message.subject, message.body, targets)
@@ -61,8 +61,40 @@ def ingest_replies(
     return job_related
 
 
-def _ingest_one(db: job_store.JobStore, message: MailMessage, decisions, attachments) -> Reply:
+def _targets(db: job_store.JobStore) -> set[str]:
+    return reply_engine.target_names(db.applied_companies(), document_access.read_manual_application_log())
+
+
+def replay_replies(
+    *,
+    store: job_store.JobStore | None = None,
+    decisions=decision_access,
+    attachments=attachment_access,
+    reports=report_access,
+) -> int:
+    """Rebuild the reply silver rows from the job mail archived in bronze. Known replies are left alone (upsert only)."""
+    db = _store(store)
+    targets = _targets(db)
+    replayed = 0
+    for record in raw_store.records("email"):
+        message = mailbox_access.parse_raw(raw_store.read(record))
+        if db.has_reply(message.msg_id) or not reply_engine.is_job_mail(message.from_header, message.subject, message.body, targets):
+            continue
+        message.attachments = [a for a in message.attachments if reply_engine.accept_attachment(a)]
+        try:
+            _ingest_one(db, message, decisions, attachments, copies=False)
+        except Exception:
+            log.exception("could not replay %r, skipping it", message.subject)
+            continue
+        replayed += 1
+    log.info("replayed %d job emails from bronze", replayed)
+    reports.write_replies(db.load_replies(newest_first=True))
+    return replayed
+
+
+def _ingest_one(db: job_store.JobStore, message: MailMessage, decisions, attachments, *, copies: bool = True) -> Reply:
     saved: list[str] = []
+    archived: list[StoredAttachment] = []
     notes: list[str] = []
     event = None
     documents: list[tuple[str, str, str]] = []
@@ -70,7 +102,10 @@ def _ingest_one(db: job_store.JobStore, message: MailMessage, decisions, attachm
         kind = reply_engine.attachment_kind(attachment.filename, attachment.content_type)
         if kind is None:
             continue
-        saved.append(str(attachments.save(attachment, message.received, message.sender)))
+        record = attachments.archive(attachment)
+        archived.append(StoredAttachment(attachment.filename, kind, record.sha256, record.path, attachment.size))
+        if copies:
+            saved.append(str(attachments.save(attachment, message.received, message.sender)))
         if kind == "ics":
             event = event or attachments.parse_ics(attachment.data)
             notes.append(f"calendar invite: {event.summary} {event.start or ''}")
@@ -116,7 +151,7 @@ def _ingest_one(db: job_store.JobStore, message: MailMessage, decisions, attachm
         spec_text=spec_text if linked is None else None,
     )
     with db.transaction():
-        db.save_reply(reply)
+        db.save_reply(reply, archived, origin="bronze")
     return reply
 
 
@@ -152,7 +187,10 @@ def write_learning(*, store: job_store.JobStore | None = None, reports=report_ac
     exploit, explore = selection_engine.eligible(db.load_all_jobs(), db.application_keys())
     stats = selection_engine.arm_stats(db.outcomes_by_arm())
     arms = {selection_engine.arm_of(job) for job in (*exploit, *explore)}
-    reports.write_learning(selection_engine.learning_rows(stats, arms))
+    rows = selection_engine.learning_rows(stats, arms)
+    with db.transaction():
+        db.replace_arm_stats(rows)
+    reports.write_learning(rows)
     log.info("wrote data/learning.md")
 
 
@@ -167,7 +205,6 @@ def mark_applied(key: tuple[str, str], applied_on: str, *, store: job_store.JobS
         raise JobBotError(f"no job with id {key[0]}:{key[1]}; use jobs_search to find valid ids")
     with db.transaction():
         db.record_application(key, arm=selection_engine.arm_of(job), pool="manual", applied_on=applied_on)
-        db.set_status(key, f"applied: {applied_on}")
     log.info("recorded application for %s:%s on %s", key[0], key[1], applied_on)
 
 

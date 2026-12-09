@@ -57,7 +57,7 @@ def test_layers_only_call_downward():
     assert _violations() == []
 
 
-# The two storage modules: the bronze manifest (raw_store) and the warehouse (job_store).
+# The two storage modules: the warehouse (silver and gold) and the bronze manifest. Nothing else touches sqlite.
 SQLITE_MODULES = {"job_store.py", "raw_store.py"}
 
 
@@ -76,9 +76,39 @@ def test_only_the_client_layer_talks_to_the_mcp_sdk():
     assert offenders == []
 
 
+def _used_attributes(path: Path, module: str) -> set[str]:
+    """Names used as module.<name> in a file (for `from jobbot.resource_access import raw_store` then raw_store.<name>)."""
+    tree = ast.parse(path.read_text(), filename=str(path))
+    return {
+        node.attr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == module
+    }
+
+
+def test_identity_rules_are_private_to_the_warehouse():
+    offenders = [p.name for p in SRC.rglob("*.py") if _used_attributes(p, "identity") and p.name != "job_store.py"]
+    assert offenders == []
+
+
 def test_the_mailbox_is_only_touched_through_mailbox_access():
     offenders = [p.name for p in SRC.rglob("*.py") if "imaplib" in set(_imports(p)) and p.name != "mailbox_access.py"]
     assert offenders == []
+
+
+def test_managers_read_bronze_but_never_write_it():
+    """Adapters and access modules write bronze; managers may only read it (records, read) or name its types."""
+    readable = {"records", "read", "Bronze", "RawRecord", "open_bronze"}
+    for path in SRC.rglob("*.py"):
+        if _layer(path) == "managers":
+            assert _used_attributes(path, "raw_store") <= readable, path.name
+
+
+def test_engines_and_clients_never_touch_storage_directly():
+    for path in SRC.rglob("*.py"):
+        if _layer(path) in ("engines", "clients"):
+            names = {name for name in _imports(path)}
+            assert not any(name.startswith("jobbot.resource_access") for name in names), path.name
 
 
 def test_help_lists_every_command(capsys):
@@ -86,7 +116,7 @@ def test_help_lists_every_command(capsys):
         cli.main(["--help"])
     assert exit_info.value.code == 0
     text = capsys.readouterr().out
-    for command in ("discover", "screen", "ats", "pick", "replies", "daily"):
+    for command in ("discover", "screen", "ats", "pick", "replies", "daily", "rebuild", "migrate-legacy", "prune"):
         assert command in text
 
 
@@ -119,3 +149,33 @@ def test_daily_runs_every_step_past_a_failure(monkeypatch, data_dir):  # data_di
 
     assert cli._daily() == 1
     assert calls == ["discover", "screen", "tailor", "pick", "ingest_replies", "refresh_outcomes", "write_learning"]
+
+
+def test_rebuild_runs_offline_and_only_the_refresh_flag_allows_the_provider(monkeypatch, data_dir):
+    from jobbot.clients import steps
+    from jobbot.utilities import http
+
+    seen = {}
+
+    def recording_steps(layer):
+        seen["layer"] = layer
+        seen["policy"] = http.policy()
+        return []
+
+    monkeypatch.setattr(steps, "rebuild_steps", recording_steps)
+    assert cli._rebuild("bronze", False) == 0
+    assert seen["layer"] == "bronze" and seen["policy"].offline and seen["policy"].allow == frozenset()
+    assert cli._rebuild("silver", True) == 0
+    assert seen["policy"].allow == frozenset({"openrouter"}) and seen["policy"].refresh_decisions
+    assert http.policy().offline is False  # the policy is restored after the run
+
+
+def test_rebuild_rejects_an_unknown_layer(capsys):
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(["rebuild", "--from", "gold"])
+    assert exit_info.value.code == 2
+
+
+def test_prune_rejects_negative_days_with_an_actionable_message(data_dir, capsys):
+    assert cli.main(["prune", "--days", "-1"]) == 1
+    assert cli.main(["migrate-legacy"]) == 1  # no data/jobs.db under the temporary data folder

@@ -12,7 +12,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from jobbot.contracts import JobBotError
-from jobbot.managers import search_manager, tracking_manager
+from jobbot.managers import ops_manager, search_manager, tracking_manager
 from jobbot.utilities.logging import timed
 
 log = logging.getLogger("jobbot.steps")
@@ -100,3 +100,28 @@ def pick_steps(today: str | None = None) -> list[Step]:
 def daily_steps() -> list[Step]:
     """Search, then tracking. The pick step uses the outcomes the previous tracking run stored."""
     return search_steps() + tracking_steps()
+
+
+REBUILD_LIMIT = 1_000_000  # rebuild covers every job; the per-run limits exist for live cost control, not for rebuild
+
+
+def rebuild_steps(layer: str) -> list[Step]:
+    """Recompute silver (from bronze) and gold (from silver and the bronze decision cache) with the current rules.
+
+    layer 'bronze': replay postings, adverts and job mail into silver first. layer 'silver': start from silver as it is.
+    Both finish with gold. Picks and applications are never rebuilt (picks are a random draw; applications are facts).
+    The caller sets the network policy: a rebuild is offline unless decisions are being refreshed.
+    """
+    steps: list[Step] = []
+    if layer == "bronze":
+        steps += [
+            ("silver", lambda: ops_manager.replay_silver()),
+            ("replies", lambda: tracking_manager.replay_replies()),
+        ]
+    steps += [
+        ("screen", lambda: search_manager.screen(REBUILD_LIMIT, rescreen=True)),
+        ("ats", lambda: search_manager.tailor(REBUILD_LIMIT, rescreen=True)),
+        ("outcomes", lambda: tracking_manager.refresh_outcomes()),
+        ("learning", lambda: tracking_manager.write_learning()),
+    ]
+    return steps

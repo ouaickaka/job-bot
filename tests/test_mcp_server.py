@@ -8,7 +8,6 @@ import anyio
 import pytest
 
 from jobbot.clients import mcp_server
-from jobbot.utilities import config
 from tests.mcp_support import connect, fake_tailoring, message_text, payload, seed, tree_digest
 
 EXPECTED_TOOLS = {
@@ -169,7 +168,7 @@ def test_bad_arguments_return_actionable_errors(store, data_dir, tool, arguments
 
 def test_read_only_tools_never_change_the_database(store, data_dir):
     seed(store, data_dir)
-    database = config.DATA_DIR / "jobs.db"
+    database = store.path
     before = tree_digest(database)
 
     async def scenario(session):
