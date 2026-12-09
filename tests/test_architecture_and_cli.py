@@ -76,6 +76,16 @@ def test_only_the_client_layer_talks_to_the_mcp_sdk():
     assert offenders == []
 
 
+def test_only_the_application_route_package_may_import_playwright():
+    """Browser code for application forms lives in resource_access/applications/ (no route yet). Nothing else imports it."""
+    offenders = []
+    for path in SRC.rglob("*.py"):
+        in_route_package = path.parent.name == "applications" and path.parent.parent.name == "resource_access"
+        if "playwright" in {name.split(".")[0] for name in _imports(path)} and not in_route_package:
+            offenders.append(str(path.relative_to(SRC)))
+    assert offenders == []
+
+
 def _used_attributes(path: Path, module: str) -> set[str]:
     """Names used as module.<name> in a file (for `from jobbot.resource_access import raw_store` then raw_store.<name>)."""
     tree = ast.parse(path.read_text(), filename=str(path))
