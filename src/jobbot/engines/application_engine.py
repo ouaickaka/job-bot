@@ -2,17 +2,25 @@
 
 Each question is answered by the first rule that fits, in this order:
 
-1. A file question takes the CV, unless its label names another document (cover letter, portfolio, certificate).
-2. Equal-opportunity questions (gender, ethnicity, disability, ...) take "Prefer not to say" when the form offers it.
-   Otherwise they stay unresolved.
-3. The truthful answer bank (config.toml [answers] and [profile]): contact details, right to work, sponsorship, notice,
+1. A file question takes the CV only when its label, name or id says resume, CV or curriculum (and it is not a cover letter,
+   portfolio, certificate or reference). Any other file input stays blank, or needs a person when it is required.
+2. A single tick box is ticked only when it is required and asks for consent to process personal data (privacy notice,
+   data processing). Marketing and talent-pool boxes are never ticked.
+3. Equal-opportunity questions (gender and identity, ethnicity, disability, age group, religion, marital status, caring
+   responsibilities, socio-economic background, sexual orientation, veteran status, ...) take "Prefer not to say" when the
+   form offers a decline option. Otherwise they stay blank. They never reach a model, not even as an essay box.
+4. Optional vanity fields (pronouns, phonetic pronunciation, how did you hear about us) stay blank. Required ones need a person.
+5. A location question takes the bank's place of work: on a list, the first preferred option the form offers (United Kingdom,
+   UK, England, Europe-UK, West Midlands, Wolverhampton, London-commutable); on a typeahead, the typed city; on free text,
+   the full place. A list with none of these stays blank, unless it is yes/no.
+6. The truthful answer bank (config.toml [answers] and [profile]): contact details, right to work, sponsorship, notice,
    salary, travel, relocation, LinkedIn and years of experience by topic. A bank answer that is not one of a choice
-   question's options goes on to rule 4.
-4. A choice question (yes/no, select, radio) the bank does not cover goes to Jev, which picks one of the form's options
+   question's options goes on to rule 7.
+7. A choice question (yes/no, select, radio) the bank does not cover goes to Jev, which picks one of the form's options
    from the evidence. Accepted only at confidence 0.9 or more.
-5. An open question (a textarea, or a text field that asks for an explanation) goes to the writer: a prompt from
+8. An open question (a textarea, or a text field that asks for an explanation) goes to the writer: a prompt from
    answer_prompt, then a Jev fact-check that must reach 0.9.
-6. Anything else stays unresolved. Nothing is invented: a required question left unresolved makes the run needs_review.
+9. Anything else stays unresolved. Nothing is invented: a required question left unresolved makes the run needs_review.
 
 The functions that call a model (Jev, the writer) are split: this module builds their requests and reads their answers,
 and the apply manager makes the calls.
@@ -44,9 +52,46 @@ _OPEN_QUESTION = re.compile(
 _OTHER_DOCUMENT = re.compile(r"\b(cover letter|covering letter|portfolio|certificate|transcript|reference)s?\b")
 _EQUAL_OPPORTUNITY = re.compile(
     r"\b(gender|ethnic\w*|race|racial|disabilit\w*|sexual orientation|religio\w*|belief|veteran|transgender|diversity|"
-    r"pregnan\w*|marital)\b"
+    r"pregnan\w*|marital|age group|age range|age bracket|age band|your age|caring responsibilit\w*|carer|dependants?|"
+    r"socio.?economic|social class|civil partnership)\b"
 )
-_PREFER_NOT = ("prefer not", "decline", "do not wish", "don't wish", "rather not", "not to say")
+_PREFER_NOT = (
+    "prefer not",
+    "decline",
+    "do not wish",
+    "don't wish",
+    "not wish",
+    "rather not",
+    "not to say",
+    "not to answer",
+    "wish to answer",
+    "want to say",
+    "want to answer",
+)
+# Optional vanity fields are left blank: a pronoun, a phonetic spelling, how they heard about us (only when it is optional).
+_VANITY = re.compile(r"\b(pronouns?|phonetic\w*|pronounce\w*|pronunciation)\b")
+_HEARD_ABOUT = re.compile(r"\bhear about\b|\bhow did you (hear|find)\b")
+# Location questions take the bank's place of work: a preference over the form's options, or a typed city.
+_LOCATION = re.compile(
+    r"\b(where are you (located|based|now|living)|where do you (live|work from)|current location|your location|location|"
+    r"current city|city you (live|are based)|which country|country (of residence|you live in|you are based in)|based in|live in)\b"
+)
+_NOT_THIS_LOCATION = re.compile(r"\b(relocat\w*|office|interview|preferred|work location|job location|hub|site|travel)\b")
+LOCATION_TEXT = "Wolverhampton, United Kingdom"  # a free-text location field
+LOCATION_TYPED = "Wolverhampton"  # a typeahead location field: typed, then the best option is picked on the form
+# In order of preference. A tier matches the first option (in form order) that fits it.
+LOCATION_PREFERENCES = (
+    r"\bunited kingdom\b|\buk\b",
+    r"\bengland\b",
+    r"\beurope\b.*\buk\b|\buk\b.*\beurope\b",
+    r"\bwest midlands\b",
+    r"\bwolverhampton\b",
+    r"\blondon\b.*\bcommut\w*|\bcommut\w*.*\blondon\b",
+)
+# A question that asks about consent to process data for the application. Marketing and talent-pool boxes are not that.
+_CONSENT = re.compile(r"\b(privacy|data protection|personal data|personal information|gdpr|data processing|consent)\b")
+_NOT_CONSENT = re.compile(r"\b(marketing|newsletter|job alerts?|talent (pool|community|network)|future (roles|opportunities|vacancies))\b")
+_RESUME = re.compile(r"\b(resume|cv|curriculum)\b")
 _RIGHT_TO_WORK = re.compile(
     r"right to work|eligible to work|entitled to work|authori[sz]ed to work|permission to work|"
     r"legally (allowed|permitted|eligible|entitled) to work"
@@ -110,8 +155,6 @@ def _contact(label: str, profile: dict[str, Any]) -> str | None:
         return profile["email"]
     if re.search(r"\b(phone|mobile|telephone|contact number)\b", label):
         return profile["phone"]
-    if re.fullmatch(r"(current |home )?(city|town|town/city|location|current location)", label):
-        return profile["location"]
     return None
 
 
@@ -155,23 +198,66 @@ def _bank_answer(question: FormQuestion, bank: dict[str, Any]) -> tuple[str, boo
 
 def _prefer_not(options: list[str]) -> str | None:
     for option in options:
-        text = _loose(option)
+        text = _loose(option).replace("\u2019", "'")
         if any(text.startswith(marker) or marker in text for marker in _PREFER_NOT):
             return option
     return None
 
 
+def _location_answer(question: FormQuestion) -> Answer | None:
+    """The bank's place of work for a location question. A choice takes the first preferred option the form offers; a
+    typeahead (a select with no options until typed in) takes the typed city; free text takes the full place. None when a
+    choice offers none of the preferred places: the rules below decide, so nothing is guessed here."""
+    if question.kind in CHOICE_KINDS and question.options:
+        names = [_norm(option) for option in question.options]
+        for pattern in LOCATION_PREFERENCES:
+            for option, name in zip(question.options, names, strict=True):
+                if re.search(pattern, name):
+                    return Answer(question.id, option, "bank", BANK_CONFIDENCE)
+        return None
+    if question.kind == "select":
+        return Answer(question.id, LOCATION_TYPED, "bank", BANK_CONFIDENCE)
+    if question.kind in ("text", "textarea"):
+        return Answer(question.id, LOCATION_TEXT, "bank", BANK_CONFIDENCE)
+    return None
+
+
+def _consent(question: FormQuestion) -> Answer | None:
+    """A single tick box is ticked only when it is required and asks for consent to process personal data (privacy notice,
+    data processing). Optional boxes and marketing boxes are the owner's to tick."""
+    label = _norm(question.label)
+    if question.options or not question.required or _NOT_CONSENT.search(label) or not _CONSENT.search(label):
+        return None
+    return Answer(question.id, "Yes", "default", BANK_CONFIDENCE)
+
+
 def _answer_one(question: FormQuestion, bank: dict[str, Any], cv_path: str | None) -> Answer | str | None:
     label = _norm(question.label)
     if question.kind == "file":
-        if cv_path and not _OTHER_DOCUMENT.search(label):
+        # Only a file input that asks for the CV (its label, name or id says resume, CV or curriculum) takes the CV.
+        named = _norm(f"{question.label} {question.id}")
+        if cv_path and _RESUME.search(named) and not _OTHER_DOCUMENT.search(label):
             return Answer(question.id, str(cv_path), "cv", BANK_CONFIDENCE)
         return None
     if question.kind == "checkbox":
-        return None  # consent boxes are the owner's to tick
-    if question.kind in CHOICE_KINDS and question.options and _EQUAL_OPPORTUNITY.search(label):
-        option = _prefer_not(question.options)
-        return Answer(question.id, option, "default", BANK_CONFIDENCE) if option else None
+        return _consent(question)
+    # Equal opportunity is decided before anything else reads the question: a decline option or blank, never a guess and never
+    # a model. A text or essay box for one of these is left blank too.
+    if _EQUAL_OPPORTUNITY.search(label):
+        if question.kind in CHOICE_KINDS and question.options:
+            option = _prefer_not(question.options)
+            return Answer(question.id, option, "default", BANK_CONFIDENCE) if option else None
+        return None
+    if _VANITY.search(label):
+        return None
+    if _HEARD_ABOUT.search(label) and not question.required:
+        return None
+    if _LOCATION.search(label) and not _NOT_THIS_LOCATION.search(label):
+        hit = _location_answer(question)
+        if hit is not None:
+            return hit
+        if question.kind in CHOICE_KINDS and question.options and not all(_loose(o).startswith(("yes", "no")) for o in question.options):
+            return None  # a list of places with none preferred: a person chooses, the model does not pick a country
     hit = _bank_answer(question, bank)
     if hit is not None:
         value, prefix = hit

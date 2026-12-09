@@ -22,6 +22,11 @@ def resolve_one(question: FormQuestion, cv_path: str | None = None):
     return (answers[0] if answers else None), bool(unresolved), bool(needs_jev), bool(needs_writer)
 
 
+def blanks(question: FormQuestion) -> list[FormQuestion]:
+    """The questions left blank for this one question (empty when it was answered)."""
+    return engine.resolve([question], job(), EVIDENCE, BANK)[1]
+
+
 def value_of(question: FormQuestion, cv_path: str | None = None) -> str:
     answer, unresolved, needs_jev, needs_writer = resolve_one(question, cv_path)
     assert answer is not None, (
@@ -36,7 +41,7 @@ def test_contact_details_come_from_the_profile():
     assert value_of(q("c", "Email *")) == "ouaickaka@icloud.com"
     assert value_of(q("d", "Mobile phone number")) == "07739049134"
     assert value_of(q("e", "LinkedIn profile")) == "https://linkedin.com/in/kakapatel"
-    assert value_of(q("f", "Current location")) == "Wolverhampton, UK"
+    assert value_of(q("f", "Current location")) == "Wolverhampton, United Kingdom"
     assert value_of(q("g", "Full name")) == "Kaka Patel"
 
 
@@ -140,13 +145,23 @@ def test_the_cv_goes_to_the_file_question_and_other_documents_do_not():
 
 
 def test_a_choice_the_bank_does_not_cover_goes_to_jev():
-    _, unresolved, needs_jev, _ = resolve_one(q("h", "How did you hear about us?", "select", ["LinkedIn", "Referral", "Other"]))
+    _, unresolved, needs_jev, _ = resolve_one(q("h", "Which area of engineering do you work in?", "select", ["Data", "Platform", "Other"]))
     assert not unresolved and needs_jev
 
 
-def test_a_checkbox_is_never_ticked_by_the_bot():
-    answer, unresolved, needs_jev, needs_writer = resolve_one(q("c", "I agree to the privacy notice", "checkbox", ["Agree"], True))
-    assert answer is None and unresolved and not needs_jev and not needs_writer
+def test_a_consent_box_is_ticked_only_when_required_and_about_personal_data():
+    assert value_of(q("c", "I agree to the privacy notice", "checkbox", [], True)) == "Yes"
+    assert value_of(q("c2", "I consent to my data being processed for this application", "checkbox", [], True)) == "Yes"
+    assert (
+        blanks(q("c3", "I agree to the privacy notice", "checkbox", [], False))
+        and not blanks(q("c3", "I agree to the privacy notice", "checkbox", [], False))[0].required
+    )
+
+
+def test_a_marketing_or_unrelated_box_is_never_ticked_even_when_required():
+    for label in ("Sign me up to the newsletter and job alerts", "I accept the terms of the talent pool", "I agree to the terms"):
+        answer, unresolved, _, _ = resolve_one(q("m", label, "checkbox", [], True))
+        assert answer is None and unresolved, label
 
 
 def test_open_questions_go_to_the_writer_and_short_fields_do_not():
@@ -266,3 +281,86 @@ def test_the_linkedin_cap_counts_only_linkedin_applications_and_only_blocks_link
     assert "LinkedIn daily cap reached: 8 of 8" in engine.refusal(job(apply_type="linkedin_easy_apply"), applied_today=eight, **base)
     assert engine.refusal(job(apply_type="external"), applied_today=eight, **base) is None
     assert engine.refusal(job(apply_type="linkedin_easy_apply"), applied_today=eight[:7], **base) is None
+
+
+# --- location, equal opportunity, CV uploads, vanity fields (live Ashby findings) ----------------------------
+
+
+@pytest.mark.parametrize(
+    "options, expected",
+    [
+        (["Scotland", "United Kingdom", "Germany"], "United Kingdom"),
+        (["UK (United Kingdom)", "Ireland"], "UK (United Kingdom)"),
+        (["England", "Wales"], "England"),
+        (["Europe - UK", "Europe - EU"], "Europe - UK"),
+        (["London (commutable)", "West Midlands", "Wolverhampton"], "West Midlands"),
+        (["Wolverhampton", "London (commutable)"], "Wolverhampton"),
+        (["London (commutable)", "Manchester"], "London (commutable)"),
+    ],
+)
+def test_a_location_choice_takes_the_first_preferred_option_the_form_offers(options, expected):
+    assert value_of(q("loc", "Which country are you based in?", "select", options, True)) == expected
+
+
+def test_a_location_choice_with_no_preferred_option_is_not_guessed():
+    answer, _, needs_jev, _ = resolve_one(q("loc", "Which country are you based in?", "select", ["Germany", "France"], True))
+    assert answer is None and not needs_jev  # the rules after it decide; nothing picks a country by guess
+    assert resolve_one(q("yn", "Are you based in the UK?", "radio", ["Yes", "No"], True))[2]  # yes/no goes on to Jev
+
+
+def test_a_typeahead_location_is_typed_as_the_city_and_free_text_gets_the_full_place():
+    assert value_of(q("t", "Where are you located?", "select", [], True)) == "Wolverhampton"
+    assert value_of(q("f", "Where are you located?", "text", [], True)) == "Wolverhampton, United Kingdom"
+
+
+def test_relocation_and_office_questions_are_not_location_answers():
+    answer, _, _, _ = resolve_one(q("r", "Are you willing to relocate?", "select", ["Yes", "No", "UK"]))
+    assert answer.value == "No" and answer.source == "bank"
+    answer, unresolved, needs_jev, _ = resolve_one(q("o", "Which office would you prefer to work from?", "select", ["London", "Leeds"]))
+    assert answer is None and needs_jev
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Gender identity",
+        "Ethnicity",
+        "Age group",
+        "Religion or belief",
+        "Marital status",
+        "Caring responsibilities",
+        "Socio-economic background",
+        "Sexual orientation",
+        "Disability",
+        "Veteran status",
+    ],
+)
+def test_equal_opportunity_takes_decline_or_stays_blank_and_never_a_model_guess(label):
+    answer, _, needs_jev, needs_writer = resolve_one(q("eeo", label, "select", ["Female", "Male", "Prefer not to answer"]))
+    assert answer == Answer("eeo", "Prefer not to answer", "default", 1.0)
+    answer, unresolved, needs_jev, needs_writer = resolve_one(q("eeo", label, "select", ["Female", "Male"], True))
+    assert answer is None and unresolved and not needs_jev
+    answer, unresolved, _, needs_writer = resolve_one(q("eeo", f"Describe your {label.lower()}", "textarea", [], False))
+    assert answer is None and not needs_writer  # an essay box for these is blank, not written by the model
+
+
+def test_a_cv_upload_is_only_taken_by_a_file_input_that_asks_for_the_cv():
+    assert resolve_one(q("_systemfield_resume", "Resume", "file", [], True), cv_path="/cv.pdf")[0].value == "/cv.pdf"
+    assert resolve_one(q("cv_upload", "Upload", "file", [], False), cv_path="/cv.pdf")[0].value == "/cv.pdf"
+    answer, unresolved, _, _ = resolve_one(q("question", "question", "file", [], True), cv_path="/cv.pdf")
+    assert answer is None and unresolved  # an unlabelled file input is not the CV: needs a person
+
+
+def test_optional_vanity_fields_are_left_blank_and_required_ones_are_for_a_person():
+    for label in ("Pronouns", "Phonetic spelling of your first name", "Pronunciation of your name"):
+        assert blanks(q("v", label, "text", [], False)) and not blanks(q("v", label, "text", [], False))[0].required, label
+        assert not resolve_one(q("v", label, "text", [], False))[3], label  # no writer
+        answer, unresolved, _, _ = resolve_one(q("v", label, "text", [], True))
+        assert answer is None and unresolved, label
+    answer, unresolved, needs_jev, _ = resolve_one(q("h", "How did you hear about us?", "select", ["LinkedIn", "Referral"], False))
+    assert (
+        answer is None
+        and not needs_jev
+        and not blanks(q("h", "How did you hear about us?", "select", ["LinkedIn", "Referral"], False))[0].required
+    )
+    assert resolve_one(q("h2", "How did you hear about us?", "select", ["LinkedIn", "Referral"], True))[2]  # required: Jev
