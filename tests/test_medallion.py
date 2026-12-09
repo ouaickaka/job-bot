@@ -462,7 +462,8 @@ def test_migrate_legacy_accepts_the_original_script_schema(tmp_path):
         " outcome text, outcome_on text, primary key(source, ext_id))"
     )
     con.execute(
-        "insert into applications(source, ext_id, arm, pool, planned_on, applied_on) values('linkedin','1','a','manual','2026-12-09','2026-12-09')"
+        "insert into applications(source, ext_id, arm, pool, planned_on, applied_on) "
+        " values('linkedin','1','a','manual','2026-12-09','2026-12-09')"
     )
     con.commit()
     con.close()
