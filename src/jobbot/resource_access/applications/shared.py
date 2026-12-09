@@ -220,11 +220,44 @@ class Session:
         self.page = self._context = self._browser = self._playwright = None
 
 
+# Cookie banners that sit over the form and take its clicks. Only an accept button is pressed, never "manage" or
+# "settings", so no consent screen with more choices is opened.
+COOKIE_ACCEPT = (
+    "#onetrust-accept-btn-handler",
+    "#truste-consent-button",
+    "button#accept-recommended-btn-handler",
+    "[data-testid='uc-accept-all-button']",
+    "#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll",
+    "#CybotCookiebotDialogBodyButtonAccept",
+)
+COOKIE_ACCEPT_TEXT = re.compile(r"^\s*(accept( all)?( cookies)?|allow all( cookies)?|i accept|agree|got it)\s*$", re.IGNORECASE)
+
+
+def dismiss_cookie_banner(page: Page) -> bool:
+    """Press a visible cookie banner's accept button, if there is one. True when one was pressed."""
+    for selector in COOKIE_ACCEPT:
+        button = page.locator(selector).first
+        with contextlib.suppress(Exception):
+            if button.count() and button.is_visible():
+                button.click(timeout=2000)
+                return True
+    with contextlib.suppress(Exception):
+        banner = "[id*='cookie' i] button, [class*='cookie' i] button, [id*='consent' i] button, [class*='consent' i] button"
+        button = page.locator(banner).filter(has_text=COOKIE_ACCEPT_TEXT).first
+        if button.count() and button.is_visible():
+            button.click(timeout=2000)
+            return True
+    return False
+
+
 def settle(page: Page) -> None:
-    """Wait for the page to go quiet after a navigation or a click. A page that never goes quiet is not an error here."""
+    """Wait for the page to go quiet after a navigation or a click, then clear a cookie banner that would take the
+    form's clicks. A page that never goes quiet is not an error here."""
     with contextlib.suppress(PlaywrightTimeout):
         page.wait_for_load_state("networkidle", timeout=SETTLE_NETWORK_MS)
     page.wait_for_timeout(SETTLE_MS)
+    if dismiss_cookie_banner(page):
+        page.wait_for_timeout(SETTLE_MS)
 
 
 def screenshot_page(page: Page, path: Path) -> None:

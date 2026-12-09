@@ -201,3 +201,17 @@ def test_a_typeahead_whose_pick_does_not_show_is_not_reported_as_filled(page):
     unfilled = form.fill([Answer("place", "Wolverhampton", "bank", 1.0)], None)
 
     assert [question.id for question in unfilled] == ["place"]
+
+
+def test_a_cookie_banner_over_the_form_is_accepted_and_manage_settings_is_never_pressed(page):
+    from jobbot.resource_access.applications.shared import dismiss_cookie_banner
+
+    page.set_content(
+        """<div id="onetrust-banner-sdk"><button id="onetrust-pc-btn-handler" onclick="document.body.dataset.manage=1">Manage</button>
+        <button id="onetrust-accept-btn-handler" onclick="this.parentElement.remove()">Accept All</button></div>
+        <button id="apply">Apply now</button>"""
+    )
+    assert dismiss_cookie_banner(page) is True
+    assert page.locator("#onetrust-banner-sdk").count() == 0
+    assert page.evaluate("document.body.dataset.manage") is None
+    assert dismiss_cookie_banner(page) is False
