@@ -1,6 +1,7 @@
 """ResourceAccess: the AI provider (OpenRouter).
 
 decide() / decide_many(): Jev typed decisions. extract(): Clairic field extraction from text or from a PDF.
+write(): the free-text writer for application answers (a chat model, not Jev).
 Changing the model or the data-handling policy touches only this file.
 
 Decision cache (bronze): every answer is stored with its request, keyed by sha256 of the canonical request. An identical
@@ -32,6 +33,12 @@ EXTRACTION_PROVIDER = {"data_collection": "deny"}
 DECISION_COST_FALLBACK = 0.0
 DECISION_KIND = "decision"
 EXTRACTION_KIND = "extraction"
+WRITER_URL = "https://openrouter.ai/api/v1/chat/completions"
+WRITER_MODEL = "deepseek/deepseek-v4.1-flash-1017"
+WRITER_PROVIDER = {"order": ["cloudflare", "deepinfra"], "allow_fallbacks": False, "data_collection": "deny"}
+WRITER_MAX_TOKENS = 350
+WRITER_TEMPERATURE = 0.3
+WRITING_KIND = "writing"
 
 
 def _headers() -> dict[str, str]:
@@ -149,3 +156,33 @@ def _extract_cached(body: dict, timeout: float, transport: httpx.BaseTransport |
     answer = response.json()
     _remember(EXTRACTION_KIND, key, body, answer, response.status_code)
     return answer["answers"]
+
+
+def write(prompt: str, *, timeout: float = 90, transport: httpx.BaseTransport | None = None) -> str:
+    """One chat completion for a free-text application answer. Returns the model's text.
+
+    The answer is cached in bronze like a decision: an identical prompt is answered from the recorded response, so a dry run
+    and the submit that follows it send the same words. The prompt is recorded in bronze, as every request is.
+    """
+    body = {
+        "model": WRITER_MODEL,
+        "provider": WRITER_PROVIDER,
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": WRITER_MAX_TOKENS,
+        "temperature": WRITER_TEMPERATURE,
+    }
+    key = raw_store.key_of(WRITING_KIND, SOURCE, body)
+    cached = _cached(WRITING_KIND, key)
+    if cached is not None:
+        return _completion_text(cached)
+    http.require_network(SOURCE)
+    with http.sync_client(transport) as client:
+        response = http.request_sync(client, "POST", WRITER_URL, headers=_headers(), json=body, timeout=timeout)
+    response.raise_for_status()
+    answer = response.json()
+    _remember(WRITING_KIND, key, body, answer, response.status_code)
+    return _completion_text(answer)
+
+
+def _completion_text(response: dict) -> str:
+    return (response["choices"][0]["message"]["content"] or "").strip()

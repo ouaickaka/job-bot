@@ -76,3 +76,43 @@ def test_a_long_description_is_not_refetched():
 
     advert = http.run(lambda gw: advert_access.fetch_advert(gw, stored), transport=httpx.MockTransport(handler))
     assert advert.description == "x" * 1500 and advert.apply_type is None
+
+
+def test_write_sends_the_writer_model_and_the_data_policy_and_returns_the_text(secrets, data_dir):
+    secrets("openrouter", "OR-KEY\n")
+    seen = {}
+
+    def handler(request):
+        seen["body"] = json.loads(request.content)
+        seen["url"] = str(request.url)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "<answer>I led a team of four.</answer>"}}]})
+
+    text = decision_access.write("Write the answer.", transport=httpx.MockTransport(handler))
+    assert text == "<answer>I led a team of four.</answer>"
+    assert seen["url"] == "https://openrouter.ai/api/v1/chat/completions"
+    assert seen["body"]["model"] == "deepseek/deepseek-v4.1-flash-1017"
+    assert seen["body"]["provider"] == {"order": ["cloudflare", "deepinfra"], "allow_fallbacks": False, "data_collection": "deny"}
+    assert seen["body"]["max_tokens"] == 350 and seen["body"]["temperature"] == 0.3
+    assert seen["body"]["messages"] == [{"role": "user", "content": "Write the answer."}]
+
+
+def test_an_identical_writer_prompt_is_answered_from_bronze_without_a_call(secrets, data_dir):
+    secrets("openrouter", "OR-KEY\n")
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "<answer>Once.</answer>"}}]})
+
+    first = decision_access.write("Same prompt.", transport=httpx.MockTransport(handler))
+    again = decision_access.write("Same prompt.", transport=httpx.MockTransport(handler))
+    assert first == again == "<answer>Once.</answer>"
+    assert len(calls) == 1  # the second answer came from the recorded response
+
+
+def test_a_writer_call_is_refused_when_the_run_is_offline(secrets, data_dir):
+    from jobbot.contracts import OfflineError
+
+    secrets("openrouter", "OR-KEY\n")
+    with http.use_policy(http.Policy(offline=True)), pytest.raises(OfflineError):
+        decision_access.write("Not recorded yet.", transport=httpx.MockTransport(lambda r: httpx.Response(200, json={})))
