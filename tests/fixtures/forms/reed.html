@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en-GB">
+<head><meta charset="utf-8"><title>Senior AI Engineer job at Acme | Reed.co.uk</title></head>
+<body>
+<header><form role="search"><input type="search" name="keywords" aria-label="Job title, keyword or company"></form></header>
+<main>
+  <h1>Senior AI Engineer</h1>
+  <p>Acme · Wolverhampton · £85,000</p>
+  <a id="apply-top" href="#apply" role="button">Apply now</a>
+
+  <form id="apply" method="post" action="/submitted/reed" novalidate hidden>
+    <fieldset>
+      <legend>Choose your CV *</legend>
+      <label><input type="radio" name="cv_choice" value="saved" required> Kaka Patel CV 2026</label>
+      <label><input type="radio" name="cv_choice" value="upload"> Upload a new CV</label>
+    </fieldset>
+    <label for="cv_upload">Upload CV</label>
+    <input id="cv_upload" name="cv_upload" type="file">
+    <label for="licence">Do you hold a full UK driving licence? *</label>
+    <select id="licence" name="licence" required>
+      <option value="">Please select</option>
+      <option value="Yes">Yes</option>
+      <option value="No">No</option>
+    </select>
+    <label for="cover">Cover letter (optional)</label>
+    <textarea id="cover" name="cover"></textarea>
+    <label for="why">Why are you interested in this role? *</label>
+    <textarea id="why" name="why" required></textarea>
+    <button type="submit">Apply now</button>
+  </form>
+</main>
+<script>
+(function () {
+  document.getElementById('apply-top').addEventListener('click', function (event) {
+    event.preventDefault();
+    this.hidden = true;
+    document.getElementById('apply').hidden = false;
+  });
+})();
+</script>
+</body>
+</html>

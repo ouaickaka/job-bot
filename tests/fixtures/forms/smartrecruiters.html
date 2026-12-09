@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en-GB">
+<head><meta charset="utf-8"><title>Senior AI Engineer - Acme | SmartRecruiters</title></head>
+<body>
+<main>
+  <h1>Senior AI Engineer</h1>
+  <form action="/submitted/smartrecruiters" method="post" enctype="multipart/form-data" novalidate>
+    <label for="firstName">First name *</label>
+    <input id="firstName" name="firstName" type="text" required>
+    <label for="lastName">Last name *</label>
+    <input id="lastName" name="lastName" type="text" required>
+    <label for="email">Email *</label>
+    <input id="email" name="email" type="email" required>
+    <label for="phone">Phone number</label>
+    <input id="phone" name="phone" type="tel">
+    <label for="attachment">Attach your CV *</label>
+    <input id="attachment" name="attachment" type="file" required>
+    <label for="years">How many years of experience do you have with Python? *</label>
+    <input id="years" name="years" type="number" min="0" required>
+    <fieldset>
+      <legend>Do you have the right to work in the UK? *</legend>
+      <label><input type="radio" name="rtw" value="Yes" required> Yes</label>
+      <label><input type="radio" name="rtw" value="No"> No</label>
+    </fieldset>
+    <button type="submit">Submit application</button>
+  </form>
+</main>
+</body>
+</html>

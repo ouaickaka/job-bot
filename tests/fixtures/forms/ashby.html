@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en-GB">
+<head><meta charset="utf-8"><title>Application — Acme AI · Ashby</title></head>
+<body>
+<main>
+  <h1>Senior AI Engineer</h1>
+  <form method="post" action="/submitted/ashby" novalidate>
+    <div class="field">
+      <label for="_systemfield_name">Name *</label>
+      <input id="_systemfield_name" name="_systemfield_name" type="text" required autocomplete="name">
+    </div>
+    <div class="field">
+      <label for="_systemfield_email">Email *</label>
+      <input id="_systemfield_email" name="_systemfield_email" type="email" required autocomplete="email">
+    </div>
+    <div class="field">
+      <label for="_systemfield_phone">Phone</label>
+      <input id="_systemfield_phone" name="_systemfield_phone" type="tel">
+    </div>
+    <div class="field">
+      <label for="_systemfield_resume">Resume *</label>
+      <input id="_systemfield_resume" name="_systemfield_resume" type="file" required style="display:none">
+      <button type="button">Upload File</button>
+    </div>
+    <div class="field">
+      <label for="_systemfield_linkedin">LinkedIn Profile</label>
+      <input id="_systemfield_linkedin" name="_systemfield_linkedin" type="text">
+    </div>
+    <fieldset>
+      <legend>Are you legally authorised to work in the UK? *</legend>
+      <label><input type="radio" name="q_rtw" value="Yes" required> Yes</label>
+      <label><input type="radio" name="q_rtw" value="No"> No</label>
+    </fieldset>
+    <div class="field">
+      <label for="q_why">Why are you interested in this role? *</label>
+      <textarea id="q_why" name="q_why" rows="4" required></textarea>
+    </div>
+    <label><input type="checkbox" name="q_privacy" required> I agree to the privacy notice *</label>
+    <button type="submit">Submit Application</button>
+  </form>
+</main>
+</body>
+</html>

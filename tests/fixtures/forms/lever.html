@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en-GB">
+<head><meta charset="utf-8"><title>Acme — Senior AI Engineer</title></head>
+<body>
+<nav><input type="search" aria-label="Search roles"></nav>
+<div class="posting-apply">
+  <form id="application-form" action="/submitted/lever" method="post" enctype="multipart/form-data" novalidate>
+    <ul>
+      <li class="application-question">
+        <label class="application-label" for="name">Full name<span class="required">&#10033;</span></label>
+        <input id="name" name="name" type="text" required>
+      </li>
+      <li class="application-question">
+        <label class="application-label" for="email">Email<span class="required">&#10033;</span></label>
+        <input id="email" name="email" type="email" required>
+      </li>
+      <li class="application-question">
+        <label class="application-label" for="phone">Phone</label>
+        <input id="phone" name="phone" type="tel">
+      </li>
+      <li class="application-question">
+        <label class="application-label" for="org">Current company</label>
+        <input id="org" name="org" type="text">
+      </li>
+      <li class="application-question">
+        <label class="application-label" for="linkedin">LinkedIn</label>
+        <input id="linkedin" name="urls[LinkedIn]" type="url">
+      </li>
+      <li class="application-question">
+        <label class="application-label" for="resume">Resume/CV<span class="required">&#10033;</span></label>
+        <input id="resume" name="resume" type="file" required>
+      </li>
+      <li class="application-question">
+        <div class="application-question">
+          <div class="application-label">Do you have the right to work in the UK?<span class="required">&#10033;</span></div>
+          <select name="cards[a1][field0]" required>
+            <option value="">Select an option</option>
+            <option value="Yes">Yes</option>
+            <option value="No">No</option>
+          </select>
+        </div>
+      </li>
+      <li class="application-question">
+        <div class="application-label">Will you now or in the future require sponsorship?<span class="required">&#10033;</span></div>
+        <label><input type="radio" name="cards[a1][field1]" value="Yes" required> Yes</label>
+        <label><input type="radio" name="cards[a1][field1]" value="No"> No</label>
+      </li>
+      <li class="application-question">
+        <label class="application-label" for="comments">Anything else we should know?</label>
+        <textarea id="comments" name="comments"></textarea>
+      </li>
+    </ul>
+    <button type="submit" class="postings-btn template-btn-submit">Submit application</button>
+  </form>
+</div>
+</body>
+</html>

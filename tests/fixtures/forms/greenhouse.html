@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en-GB">
+<head><meta charset="utf-8"><title>Job Application for Senior AI Engineer at Acme</title></head>
+<body>
+<header><input type="search" name="q" aria-label="Search jobs"></header>
+<div id="app">
+  <form id="application_form" action="/submitted/greenhouse" method="post" enctype="multipart/form-data" novalidate>
+    <div class="field">
+      <label for="first_name">First Name<span class="asterisk">*</span></label>
+      <input id="first_name" name="job_application[first_name]" type="text" required>
+    </div>
+    <div class="field">
+      <label for="last_name">Last Name<span class="asterisk">*</span></label>
+      <input id="last_name" name="job_application[last_name]" type="text" required>
+    </div>
+    <div class="field">
+      <label for="email">Email<span class="asterisk">*</span></label>
+      <input id="email" name="job_application[email]" type="email" required>
+    </div>
+    <div class="field">
+      <label for="phone">Phone</label>
+      <input id="phone" name="job_application[phone]" type="tel">
+    </div>
+    <div class="field attachment">
+      <label for="resume">Resume/CV<span class="asterisk">*</span></label>
+      <input id="resume" name="resume" type="file" required>
+    </div>
+    <div class="field">
+      <label for="question_1">Are you legally authorized to work in the UK?<span class="asterisk">*</span></label>
+      <select id="question_1" name="job_application[answers_attributes][0][text_value]" required>
+        <option value="">Select...</option>
+        <option value="Yes">Yes</option>
+        <option value="No">No</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="question_2">LinkedIn Profile</label>
+      <input id="question_2" name="job_application[answers_attributes][1][text_value]" type="text">
+    </div>
+    <div class="field">
+      <label for="question_3">Why do you want to work at Acme?<span class="asterisk">*</span></label>
+      <textarea id="question_3" name="job_application[answers_attributes][2][text_value]" required></textarea>
+    </div>
+    <div class="field">
+      <label for="gender">Gender</label>
+      <select id="gender" name="job_application[gender]">
+        <option value="">Select...</option>
+        <option value="Male">Male</option>
+        <option value="Female">Female</option>
+        <option value="Decline To Self Identify">Decline To Self Identify</option>
+      </select>
+    </div>
+    <input type="submit" value="Submit application">
+  </form>
+</div>
+</body>
+</html>

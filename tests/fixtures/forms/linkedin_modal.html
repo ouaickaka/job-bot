@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en-GB">
+<head><meta charset="utf-8"><title>Senior AI Engineer | Acme | LinkedIn</title></head>
+<body>
+<header><input type="search" aria-label="Search by title, skill, or company"></header>
+<main>
+  <h1>Senior AI Engineer</h1>
+  <button type="button" class="jobs-apply-button" aria-label="Easy Apply to this job" id="easy-apply">Easy Apply</button>
+
+  <div role="dialog" aria-label="Apply to Acme" id="modal" class="jobs-easy-apply-modal" hidden>
+    <form method="post" action="/submitted/linkedin" novalidate id="easy-form">
+
+      <section class="step" data-step="1">
+        <h2>Contact info</h2>
+        <label for="firstName">First name *</label>
+        <input id="firstName" name="firstName" type="text" value="Kaka" required>
+        <label for="email">Email address *</label>
+        <input id="email" name="email" type="email" required>
+        <label for="phone">Mobile phone number *</label>
+        <input id="phone" name="phone" type="tel" required>
+        <button type="button" class="next" aria-label="Continue to next step">Next</button>
+      </section>
+
+      <section class="step" data-step="2" hidden>
+        <h2>Resume</h2>
+        <label for="resume">Upload resume *</label>
+        <input id="resume" name="resume" type="file" required>
+        <button type="button" class="back">Back</button>
+        <button type="button" class="next" aria-label="Continue to next step">Next</button>
+      </section>
+
+      <section class="step" data-step="3" hidden>
+        <h2>Additional questions</h2>
+        <label for="pythonYears">How many years of Python experience do you have? *</label>
+        <input id="pythonYears" name="pythonYears" type="number" min="0" required>
+        <label for="rtw">Are you legally authorised to work in the UK? *</label>
+        <select id="rtw" name="rtw" required>
+          <option value="">Select an option</option>
+          <option value="Yes">Yes</option>
+          <option value="No">No</option>
+        </select>
+        <label for="notes">Anything else?</label>
+        <textarea id="notes" name="notes"></textarea>
+        <button type="button" class="back">Back</button>
+        <button type="button" class="next" aria-label="Review your application">Review</button>
+      </section>
+
+      <section class="step" data-step="4" hidden>
+        <h2>Review your application</h2>
+        <p>Check your details, then submit.</p>
+        <button type="button" class="back">Back</button>
+        <button type="submit" aria-label="Submit application">Submit application</button>
+      </section>
+
+      <p class="error" hidden>Please fill in the required fields.</p>
+    </form>
+    <button type="button" class="dismiss" aria-label="Dismiss">&times;</button>
+  </div>
+
+  <div role="alertdialog" id="confirm" hidden>
+    <p>Save this application?</p>
+    <button type="button" class="discard">Discard</button>
+    <button type="button" class="save">Save</button>
+  </div>
+</main>
+<script>
+(function () {
+  var modal = document.getElementById('modal');
+  var steps = Array.prototype.slice.call(document.querySelectorAll('#easy-form .step'));
+  var current = 0;
+  function show(index) {
+    steps.forEach(function (step, i) { step.hidden = i !== index; });
+    current = index;
+  }
+  document.getElementById('easy-apply').addEventListener('click', function () { modal.hidden = false; show(0); });
+  steps.forEach(function (step, index) {
+    var next = step.querySelector('.next');
+    if (next) next.addEventListener('click', function () {
+      var missing = Array.prototype.slice.call(step.querySelectorAll('[required]')).filter(function (el) {
+        if (el.type === 'file') return el.files.length === 0;
+        return el.value.trim() === '';
+      });
+      var error = document.querySelector('#easy-form .error');
+      if (missing.length) { error.hidden = false; return; }
+      error.hidden = true;
+      show(index + 1);
+    });
+    var back = step.querySelector('.back');
+    if (back) back.addEventListener('click', function () { show(index - 1); });
+  });
+  document.querySelector('.dismiss').addEventListener('click', function () {
+    document.getElementById('confirm').hidden = false;
+  });
+  document.querySelector('.discard').addEventListener('click', function () {
+    document.getElementById('confirm').hidden = true;
+    modal.hidden = true;
+  });
+  document.querySelector('.save').addEventListener('click', function () {
+    document.getElementById('confirm').hidden = true;
+  });
+})();
+</script>
+</body>
+</html>

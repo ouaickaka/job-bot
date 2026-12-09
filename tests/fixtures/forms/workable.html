@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en-GB">
+<head><meta charset="utf-8"><title>Apply for Senior AI Engineer at Acme</title></head>
+<body>
+<main>
+  <h1>Senior AI Engineer</h1>
+  <form action="/submitted/workable" method="post" enctype="multipart/form-data" novalidate>
+    <label for="firstname">First name *</label>
+    <input id="firstname" name="firstname" type="text" required>
+    <label for="lastname">Last name *</label>
+    <input id="lastname" name="lastname" type="text" required>
+    <label for="email">Email *</label>
+    <input id="email" name="email" type="email" required>
+    <label for="phone">Phone</label>
+    <input id="phone" name="phone" type="tel">
+    <label for="resume">Resume *</label>
+    <input id="resume" name="resume" type="file" required>
+    <label for="linkedin">LinkedIn profile</label>
+    <input id="linkedin" name="linkedin" type="url">
+    <label for="eligible">Are you eligible to work in the UK without sponsorship? *</label>
+    <select id="eligible" name="eligible" required>
+      <option value="">Select...</option>
+      <option value="Yes">Yes</option>
+      <option value="No">No</option>
+    </select>
+    <label><input type="checkbox" name="consent" required> I consent to my data being processed for this application *</label>
+    <button type="submit">Submit application</button>
+  </form>
+</main>
+</body>
+</html>
