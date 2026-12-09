@@ -45,21 +45,30 @@ and `utilities/config.py`.
 | `jobbot pick [--date YYYY-MM-DD]` | choose today's applications |
 | `jobbot replies [--days 14] [--dry]` | read job mail (read-only) and classify it |
 | `jobbot daily` | discover, screen, ats, pick, then replies, outcomes, learning; prints per-step timings |
+| `jobbot rebuild [--from bronze\|silver] [--refresh-decisions]` | recompute silver and gold offline from the raw store (no network) |
+| `jobbot migrate-legacy` | convert a pre-medallion `data/jobs.db` into the warehouse, once; idempotent; the old file is only read |
+| `jobbot prune [--days N]` | delete raw payloads older than N days (default 90); keeps mail and attachments linked to applications |
 | `jobbot mcp [--http --port 8765]` | MCP server: stdio by default, or Streamable HTTP on 127.0.0.1 |
 
 Exit codes: 0 ok, 1 failure, 2 bad usage. `daily` keeps going past a failing step and exits 1 if any step failed.
 
+`rebuild` is offline by policy: it reads what was recorded. `--refresh-decisions` is the only way it calls the AI provider,
+and it costs money. See [docs/architecture.md](docs/architecture.md) for the layers and the flows.
+
 ## Data outputs (under `data/`, git-ignored)
 
-`jobs.db` (all state), `shortlist.md`, `screened.md`, `ats.md`, `today.md`, `learning.md`, `replies.md`,
-`cvs/` (tailored PDFs and their markdown), `attachments/` (job-related mail attachments), `ats_slugs.json`,
-`last_run.json` (timings of the last run), `problems.jsonl` (problems reported through the MCP server, one JSON line each).
+`warehouse.db` (silver and gold: jobs, sources, screenings, matches, applications, replies), `bronze/` (every raw
+payload, gzip, content addressed, with `bronze/manifest.db`), `shortlist.md`, `screened.md`, `ats.md`, `today.md`,
+`learning.md`, `replies.md`, `cvs/` (tailored PDFs and their markdown), `attachments/` (job-related mail attachments),
+`ats_slugs.json`, `last_run.json` (timings of the last run), `problems.jsonl` (problems reported through the MCP server, one JSON line each). A pre-medallion `jobs.db` is read once by
+`migrate-legacy`; the bot refuses to start on it until that has run.
 
 ## Costs
 
 - Jev screening and fact-checks: about $0.00002 per job (the project's planning figure). A search of 400 screened jobs is
   therefore under a cent at that figure. The MCP confirmation shows the estimate for the current unscreened count.
 - Jooble: the free key allows 100 requests a day; a run uses about 22.
+- Jev decisions are cached in bronze by request, so an identical request (a rerun, or a rebuild) costs nothing.
 - LinkedIn: at most 66 search calls and two in flight per run, with 1.5 s spacing; a 429 backs off 20 s. At most 8 LinkedIn
   picks a day (the daily plan holds 5 picks, so the cap does not bind).
 - Adzuna, Reed and the company boards have no per-call cost on the keys used here.
@@ -148,12 +157,15 @@ uv run ruff check . && uv run ruff format --check .
 uv run pytest -q            # offline; the CV render test needs Pango and the base CV
 ```
 
+On macOS with Homebrew, set `DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib` for the tests (WeasyPrint). The tests write only
+under a temporary `data/` folder and never read `~/.config/job-bot`.
+
 The evaluation of the MCP tool surface lives in `tests/eval_mcp.py` (collected by pytest). Tests drive the server
 in-process: a 2025-11-25 client for the handshake paths and a 2026-07-28 client for tasks and skills.
 
 ## Not built yet
 
-- Bronze raw store, cross-source deduplication, `rebuild` and `migrate-legacy` (planned on a separate branch).
+- MCP wiring of `rebuild` (the shared steps exist; see docs/architecture.md).
 - File uploads: a documented, disabled contract only (see docs/mcp-usage.md). No tool accepts uploads yet.
 - Tasks that survive a restart (runs live in memory for one hour).
 - Submitting applications (no tool exists by design; the contract is in `resource_access/application_access.py`).

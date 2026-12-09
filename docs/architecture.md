@@ -13,21 +13,23 @@ Managers        managers/search_manager.py  ·  tracking_manager.py  ·  query_m
 Engines         engines/filtering · screening · matching · selection · reply · search · disclosure · answer_prompt
    │  pure: no I/O
 ResourceAccess  resource_access/postings_access (+ postings/*) · advert · decision · mailbox · attachment
-                · document · report · job_store · application (placeholder)
+                · document · report · raw_store (bronze) · identity + job_store (silver, gold) · application (placeholder)
    │
-Utilities       utilities/config · http · logging        (usable by every layer)
+Utilities       utilities/config · http (incl. the network policy) · logging    (usable by every layer)
 Contracts       contracts.py                              (plain dataclasses between layers)
 Resources       APIs, job boards, OpenRouter, iCloud IMAP, sqlite file, filesystem
 ```
 
 `tests/test_architecture_and_cli.py` reads the import graph and fails when a layer calls upward or sideways, when a
-module outside `clients/` imports the MCP SDK, and when SQLite or IMAP are used outside their one module.
+module outside `clients/` imports the MCP SDK, and when SQLite or IMAP are used outside their one module. It also checks that only
+the two storage modules (`job_store.py`, `raw_store.py`) import sqlite3, that identity rules stay inside the warehouse, and that
+managers may read bronze but never write it.
 
 ## Volatility map
 
 | What changes, and why | Encapsulated by | Change touches |
 |---|---|---|
-| Job sources and their APIs (Adzuna, Reed, Jooble, Greenhouse/Lever/Ashby) | `resource_access/postings/*.py`, `postings_access.fetch_postings` | one adapter file and `config.toml` |
+| Job sources and their APIs (Adzuna, Reed, Jooble, Greenhouse/Lever/Ashby) | `resource_access/postings/*.py`, `postings_access.fetch_postings` | one adapter file and `config.toml` (its `parse_recorded` must replay what its `fetch` records) |
 | LinkedIn public search markup, rate limits | `postings/linkedin_public.py`, `advert_access._linkedin` | those two files |
 | Full advert fetching per site | `resource_access/advert_access.py` | one file |
 | AI provider, model, data-handling policy | `resource_access/decision_access.py` | one file |
@@ -41,7 +43,14 @@ module outside `clients/` imports the MCP SDK, and when SQLite or IMAP are used 
 | Which mail is job mail; reply classification; outcome mapping | `engines/reply_engine.py` | one file |
 | Mailbox provider and protocol | `resource_access/mailbox_access.py` | one file |
 | Mail attachment formats and limits | `resource_access/attachment_access.py`, `reply_engine.attachment_kind` / `accept_attachment` | those two |
-| Storage: schema, migrations, queries | `resource_access/job_store.py` (the only module importing sqlite3) | one file |
+| Silver and gold storage: schema, queries, status rules | `resource_access/job_store.py` (warehouse.db) | one file |
+| Job identity across sources: dedup key, fuzzy title match, canonical id, primary posting | `resource_access/identity.py` (used only by job_store) | one file |
+| Raw layer: payload files, content addressing, manifest, cache keys, pruning | `resource_access/raw_store.py` (bronze/) | one file |
+| Replaying a recorded response (rebuild) | each `postings/*.py` `parse_recorded`, `advert_access.parse_recorded` | the source's module |
+| Network policy: offline runs, refresh of decisions | `utilities/http.py` (`Policy`, `require_network`) | one file |
+| Retention: which raw mail is linked to an application | `engines/reply_engine.linked_to_application`, `ops_manager.prune_bronze` | those two |
+| Legacy migration (pre-medallion jobs.db) | `ops_manager.migrate_legacy`, `job_store.read_legacy` | those two |
+| Rebuild order and offline steps | `clients/steps.py` (`rebuild_steps`) | one file |
 | Report formats (markdown) | `resource_access/report_access.py` | one file |
 | Search filters, ordering, paging, input rules | `engines/search_engine.py` | one file |
 | What may leave the server (redaction, untrusted text, bounds) | `engines/disclosure_engine.py` | one file |
@@ -59,21 +68,110 @@ module outside `clients/` imports the MCP SDK, and when SQLite or IMAP are used 
 | Personal values, paths, secret locations | `utilities/config.py`, `config.toml` | those two |
 | Apply channels (future) | `resource_access/application_access.py` (contract only, not implemented) | new adapter, no manager change |
 
+## Medallion layers (bronze → silver → gold)
+
+Data moves through three layers, all inside ResourceAccess. Managers and engines see only contracts (`StoredJob`,
+`Reply`, ...); they never import the raw store or the identity rules.
+
+| Layer | Holds | Where | Rules |
+|---|---|---|---|
+| **Bronze** (raw) | every external payload exactly as received: posting responses per source and query, advert pages and JSON, Jev and Clairic requests with their answers, job mail as RFC822, attachments | `data/bronze/<kind>/<source>/<YYYY-MM-DD>/<sha256>.<ext>.gz` and the manifest `data/bronze/manifest.db` (table `bronze`) | append only; content addressed (identical payloads stored once); gzip with mtime 0; the only delete is `prune` |
+| **Silver** (cleaned) | `jobs` (one row per canonical job), `job_sources` (one row per source posting, linked by `job_id`), `replies`, `reply_attachments` | `data/warehouse.db` | deduplicated and conformed; rebuildable from bronze; upserts only, never deleted by a rebuild |
+| **Gold** (business-ready) | `screenings` (Jev), `matches` (ATS and the tailored CV path), `applications` (picks, applied dates, outcomes), `arm_stats` (the bandit table) | `data/warehouse.db` | keyed by the posting the decision was made for; recomputed by `rebuild` |
+
+The reports under `data/*.md` are views of gold. `data/jobs.db` is the pre-medallion database: nothing writes it any
+more, and `jobbot migrate-legacy` reads it once, read-only.
+
+### Bronze: the rule for recording
+
+- **Kinds:** `posting` (a search response, keyed by its query), `advert` (an advert page or JSON, keyed by the job's
+  `ext_id`), `decision` and `extraction` (the Jev and Clairic request with its answer), `email` (a job mail, raw RFC822,
+  keyed by its Message-ID), `attachment` (the bytes of a mail attachment).
+- **Recording happens before parsing.** Each adapter writes the response first (`raw_store.record`), then parses it.
+  Mail is archived as soon as it is accepted as job mail, before any decision is made about it.
+- **Secrets are never recorded.** A record keeps only the non-secret request identity (`request_meta.query`). API keys
+  travel in headers or in URLs that are not stored.
+- **Content addressing.** The file name is the sha256 of the payload, so identical bytes are one file. A manifest row is
+  one (kind, payload, request): the same bytes answering two requests give two rows and one file.
+- **Decision cache.** The key is the sha256 of the canonical request (`raw_store.key_of`). `decision_access` looks up the
+  newest row with that key before any network call. A hit costs nothing and is reported as cost 0.
+  `--refresh-decisions` skips the lookup and asks again; the new answer is recorded and becomes the newest.
+
+### Silver: identity and deduplication
+
+- **Dedup key:** normalised title | normalised company | location bucket (`identity.dedup_key`). Normalising removes
+  bracketed text, remote, hybrid and UK wording, and legal suffixes (Ltd, Limited, Group). The bucket is `uk` for UK,
+  remote and unknown locations, and `other:<place>` otherwise.
+- **Fuzzy match:** a posting with the same normalised company and bucket joins a job when its normalised title has a
+  difflib ratio of at least 0.9 with the job's title ("AI Enginer" joins "AI Engineer"; "Lead AI Engineer" does not).
+- **Canonical `job_id`:** `sha1(dedup key)` of the first posting that created the job. It never changes, so every
+  `(source, ext_id)` link stays valid across runs and rebuilds. Known limit: an agency board that names the agency as the
+  employer does not merge with the employer's own copy.
+- **Primary posting:** each job reads through one source row, chosen by `identity.choose_primary`: a posting with Jev or
+  application results first, then a shortlisted one, then the higher filter score, then the earliest sighting. Every
+  `(source, ext_id)` still addresses the job, and the MCP ids (`source:ext_id`) are unchanged.
+- **Status:** applied beats the filter gate, the filter gate beats the Jev screening, and the screening beats
+  `shortlist`. Filter status (silver) and Jev status (gold) are stored separately, so a rebuild can apply new rules.
+
+### Gold
+
+- `screenings` and `matches` are keyed by the posting they were made for; the job reads its primary posting's gold.
+- `applications` keep their own posting key, so an application recorded on a duplicate source is never merged or lost.
+- Picks are a seeded random draw, so they are not rebuilt. Applications and outcomes are facts and are never rebuilt.
+
+### Flows
+
+- **Live (`discover`, `screen`, `ats`, `replies`):** adapters and access record bronze, the engines decide, and the store
+  writes silver and gold. `screen` asks Jev only for requests that are not already in bronze.
+- **`jobbot rebuild --from bronze`:** runs offline. `ops_manager.replay_silver` replays recorded postings (in fetched
+  order) and then recorded adverts, through the same parsers a live run uses. `tracking_manager.replay_replies` replays
+  archived mail. `search_manager.screen(rescreen=True)` and `tailor(rescreen=True)` apply the current rules to every job
+  that passed the filter gate, with decisions taken from the bronze cache. Outcomes and learning are then recomputed.
+  A rebuild never deletes data it cannot reproduce: a gold row is replaced only when bronze yields an answer, and a job
+  without one keeps its stored result (the run reports how many).
+- **`jobbot rebuild --from silver`:** the same gold steps, starting from silver as it is.
+- **`jobbot rebuild --refresh-decisions`:** as above, but Jev is called again for every decision. It is the only network
+  call a rebuild can make, and it costs money.
+- **`jobbot migrate-legacy`:** reads `data/jobs.db` read-only and writes silver (origin `legacy`) and gold: screenings,
+  matches, applications with their outcomes, and replies with their attachment paths. Legacy rows have no bronze
+  payloads. Idempotent: a second run changes nothing. The store refuses to open an un-migrated `jobs.db` and says so.
+- **`jobbot prune [--days N]`:** deletes bronze payloads fetched before the cutoff (default `bronze_retention_days = 90`
+  in `config.toml`). It keeps every email and attachment linked to an application: a reply whose sender, subject or
+  company names an applied company on or after the applied date (`reply_engine.linked_to_application`). It never touches
+  silver or gold. A pruned decision can no longer be replayed, so a later rebuild keeps the stored result for that job.
+
+### Network policy
+
+`utilities/http.Policy` holds the run's rules: `offline` (refuse every outbound call except the keys in `allow`),
+`allow`, and `refresh_decisions` (bypass the cache). Each outbound call names its source key, and `require_network(key)`
+raises `OfflineError` when the policy forbids it. A rebuild is offline, so an unrecorded decision is reported as "not in
+bronze". `--refresh-decisions` allows only `openrouter`.
+
 ## Use cases and call chains
 
 **Daily (`jobbot daily`):** `cli._daily` → `steps.daily_steps` → then for each step a manager use case:
 
-- `search_manager.discover` → `postings_access.fetch_postings` (async, bounded per host) → `filtering_engine.assess` →
-  `job_store` → `report_access.write_shortlist`
-- `search_manager.screen` → `advert_access.fetch_adverts` → `decision_access.decide_many` →
+- `search_manager.discover` → `postings_access.fetch_postings` (async, bounded per host; each response recorded in
+  bronze) → `filtering_engine.assess` → `job_store.insert_job` (silver: join an existing job or create one) →
+  `report_access.write_shortlist`
+- `search_manager.screen` → `advert_access.fetch_adverts` (recorded) → `decision_access.decide_many` (cache first) →
   `screening_engine.combine` → `job_store.save_screening` → `report_access.write_screened`
 - `search_manager.tailor` → `matching_engine` (extract, analyse, fact-check batch, tailor, page fit) →
   `document_access.render_pdf` → `job_store.save_match` → `report_access.write_ats`
 - `search_manager.pick` → `selection_engine.eligible` and `draw` → `job_store.insert_picks` → `report_access.write_today`
-- `tracking_manager.ingest_replies` → `mailbox_access.fetch_recent` (read-only, attachments only for job mail) →
-  `reply_engine` → `attachment_access` → `decision_access.decide` / `extract` → `job_store.save_reply`
+- `tracking_manager.ingest_replies` → `mailbox_access.fetch_recent` (read-only; job mail archived) → `reply_engine` →
+  `attachment_access.archive` / `save` → `decision_access.decide` / `extract` → `job_store.save_reply`
 - `tracking_manager.refresh_outcomes` → `reply_engine.resolve_outcome` → `job_store.set_outcome`
-- `tracking_manager.write_learning` → `selection_engine.learning_rows` → `report_access.write_learning`
+- `tracking_manager.write_learning` → `selection_engine.learning_rows` → `job_store.replace_arm_stats` →
+  `report_access.write_learning`
+
+**Rebuild (`jobbot rebuild`):** `cli._rebuild` sets the offline policy → `steps.rebuild_steps(layer)`:
+`ops_manager.replay_silver` → `tracking_manager.replay_replies` → `search_manager.screen(rescreen=True)` →
+`search_manager.tailor(rescreen=True)` → `tracking_manager.refresh_outcomes` → `tracking_manager.write_learning`.
+The `silver` layer omits the two replay steps.
+
+**Maintenance:** `jobbot migrate-legacy` → `ops_manager.migrate_legacy`; `jobbot prune` → `ops_manager.prune_bronze`.
+Each is a single manager use case; neither calls another manager.
 
 **MCP (`jobbot mcp`):** read tools call one query or tracking function each. `jobs_run` runs the shared steps on a
 background thread (`mcp_runs`), so a task-capable client gets a handle at once.
@@ -119,18 +217,20 @@ Both are bound through the SDK's `Extension` API (`MethodBinding` for the method
 
 | Layer | Storage | Notes |
 |---|---|---|
-| Raw (bronze) | not built | planned for phase 2 on a separate branch (content-addressed payload store, rebuild, migrate-legacy) |
-| Silver | `jobs`, `replies` tables | one row per (source, ext_id); job identity is not yet deduplicated across sources |
-| Gold | shortlist, ATS match columns, `applications` | reports under `data/*.md` are views of these |
+| Bronze | `data/bronze/` (gzip payloads) and `data/bronze/manifest.db` | append only; the only delete is `prune` |
+| Silver | `warehouse.db`: `jobs`, `job_sources`, `replies`, `reply_attachments` | one canonical job per cross-source group; `job_sources` keeps every (source, ext_id) |
+| Gold | `warehouse.db`: `screenings`, `matches`, `applications`, `arm_stats` | reports under `data/*.md` are views of these |
+| Legacy | `data/jobs.db` | read once by `migrate-legacy`; never written |
 | Run state | memory (`mcp_runs`) | one hour per task; a restart clears it; one run at a time |
 | Problem log | `data/problems.jsonl` | append-only, redacted and capped; written by `ops_manager.record_problem` |
 
-`jobs.db` schema changes are additive and idempotent (`job_store.migrate`). Nothing is dropped.
+The warehouse schema is created idempotently on connect (`CREATE ... IF NOT EXISTS`). The code drops nothing.
 
 ## Deferred (not implemented)
 
 - **File uploads** for a job spec or offer PDF. A documented contract exists in [mcp-usage.md](mcp-usage.md#file-uploads-disabled-contract);
   the tool is not registered until the host's upload extension ships and `attachment_access` can parse the file.
-- **`jobs_run` task `rebuild`**: needs the bronze layer; not offered until it exists.
+- **`jobs_run` task `rebuild`**: the shared steps exist (`steps.rebuild_steps`); wiring is one entry in the MCP task list,
+  run under `http.use_policy(Policy(offline=True))` as `cli._rebuild` does.
 - **Apply step**: `application_access.py` holds the contract; `submit` must ask for confirmation before any submission.
 - **Tasks across restarts**: runs live in memory. A durable store is a storage change and waits for the bronze layer.
