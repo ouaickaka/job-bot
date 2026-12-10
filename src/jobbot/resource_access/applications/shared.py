@@ -11,6 +11,7 @@ Nothing here submits. FormRoute.submit() is called by the apply manager alone, a
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import re
 from collections.abc import Callable, Iterable
@@ -202,6 +203,19 @@ def profile_dir(route: str) -> Path:
     return config.DATA_DIR / "browser" / route
 
 
+def state_file(route: str) -> Path:
+    """The cookies saved at the end of a sign-in, session cookies included: data/browser/<route>.state.json."""
+    return config.DATA_DIR / "browser" / f"{route}.state.json"
+
+
+def save_state(route: str, context: Any) -> None:
+    """Save the context's cookies, so the next run starts signed in even where the site uses session cookies."""
+    path = state_file(route)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    context.storage_state(path=str(path))
+    path.chmod(0o600)
+
+
 class Session:
     """One browser for one route. persistent=True keeps cookies and sign-ins in the route's profile folder."""
 
@@ -222,6 +236,10 @@ class Session:
                 folder = profile_dir(self.route)
                 folder.mkdir(parents=True, exist_ok=True)
                 self._context = self._playwright.chromium.launch_persistent_context(str(folder), **options)
+                saved = state_file(self.route)
+                if saved.exists():  # session cookies (Reed's sign-in) are not kept by the profile itself
+                    with contextlib.suppress(Exception):
+                        self._context.add_cookies(json.loads(saved.read_text())["cookies"])
             else:
                 self._browser = self._playwright.chromium.launch(headless=self.headless)
                 self._context = self._browser.new_context(**{key: value for key, value in options.items() if key != "headless"})
@@ -234,7 +252,11 @@ class Session:
         return self.page
 
     def close(self) -> None:
-        """Close the window and the browser. Safe to call twice, and after a failed start."""
+        """Close the window and the browser, first saving a persistent route's cookies. Safe to call twice, and after a
+        failed start."""
+        if self.persistent and self._context is not None:
+            with contextlib.suppress(Exception):
+                save_state(self.route, self._context)
         for closing in (self._context, self._browser):
             if closing is not None:
                 with contextlib.suppress(Exception):
@@ -307,7 +329,8 @@ def sign_in(route: str, start_url: str, done: Callable[[str], bool], *, headless
     session = Session(route, persistent=True, headless=headless)
     try:
         page = session.start()
-        page.goto(start_url, wait_until="domcontentloaded")
+        with contextlib.suppress(PlaywrightTimeout):  # a slow or redirecting sign-in page still opens for the owner
+            page.goto(start_url, wait_until="commit")
         steady = 0
         for _ in range(LOGIN_TIMEOUT_MS // 1000):
             if page.is_closed():
@@ -327,6 +350,9 @@ def sign_in(route: str, start_url: str, done: Callable[[str], bool], *, headless
     except Exception as exc:
         raise JobBotError(f"{route}: the sign-in window failed: {str(exc).splitlines()[0][:200]}") from exc
     finally:
+        if session._context is not None:
+            with contextlib.suppress(Exception):
+                save_state(route, session._context)
         session.close()
 
 
@@ -697,7 +723,8 @@ class FormRoute:
         return self.session.page
 
     def open(self, job: StoredJob) -> None:
-        self.session = Session(self.name, persistent=self.persistent)
+        # A signed-in site gets a visible window: LinkedIn signs a hidden browser out.
+        self.session = Session(self.name, persistent=self.persistent, headless=not self.persistent)
         self.session.start()
         self.navigate(job.url or "")
 
