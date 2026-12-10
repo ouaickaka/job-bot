@@ -20,7 +20,7 @@ from jobbot.resource_access.applications.shared import (
     visible_control,
 )
 
-SIGN_IN_URL = "https://www.reed.co.uk/login"  # the sign-in page; check it on the first login
+SIGN_IN_URL = "https://www.reed.co.uk/account/signin?returnUrl=%2F"  # the homepage's "Sign in" link
 SIGN_IN_MARKS = ("/login", "/signin", "/sign-in")
 
 
@@ -51,6 +51,6 @@ class ReedRoute(FormRoute):
         """Open Reed's sign-in page in a visible browser; return once the owner has signed in and left it."""
 
         def left_sign_in(url: str) -> bool:
-            return host_is(url, self.hosts) and not any(mark in urlparse(url).path for mark in SIGN_IN_MARKS)
+            return host_is(url, self.hosts) and not any(mark in urlparse(url).path.lower() for mark in SIGN_IN_MARKS)
 
         sign_in(self.name, start_url, left_sign_in, headless=headless)

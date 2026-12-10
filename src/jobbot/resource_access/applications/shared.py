@@ -351,8 +351,8 @@ def visible_control(scope: Any, names: Iterable[str], roles: Iterable[str] = ("b
 
 def refuse_if_signed_out(route: str, url: str, marks: Iterable[str]) -> None:
     """Raise when the page we landed on is a sign-in page (its path holds one of `marks`), with the one command that fixes it."""
-    path = urlparse(url).path
-    if any(mark in path for mark in marks):
+    path = urlparse(url).path.lower()  # Reed writes /account/SignIn
+    if any(mark.lower() in path for mark in marks):
         raise JobBotError(f"{route}: the site asks for a sign-in: run `jobbot apply --login {route}` once, then retry")
 
 
