@@ -51,6 +51,7 @@ class ReedRoute(FormRoute):
         """Open Reed's sign-in page in a visible browser; return once the owner has signed in and left it."""
 
         def left_sign_in(url: str) -> bool:
-            return host_is(url, self.hosts) and not any(mark in urlparse(url).path.lower() for mark in SIGN_IN_MARKS)
+            path = urlparse(url).path.lower()  # /authentication/... is the sign-in callback: the session is not saved yet
+            return host_is(url, self.hosts) and not any(mark in path for mark in (*SIGN_IN_MARKS, "/authentication"))
 
         sign_in(self.name, start_url, left_sign_in, headless=headless)

@@ -305,6 +305,8 @@ def sign_in(route: str, start_url: str, done: Callable[[str], bool], *, headless
         page = session.start()
         page.goto(start_url, wait_until="domcontentloaded")
         page.wait_for_url(done, timeout=LOGIN_TIMEOUT_MS)
+        settle(page)  # let the site finish storing its session cookies before the window closes
+        page.wait_for_timeout(3000)
     except PlaywrightTimeout as exc:
         raise JobBotError(f"{route}: sign-in was not finished within ten minutes; run `jobbot apply --login {route}` again") from exc
     except JobBotError:
