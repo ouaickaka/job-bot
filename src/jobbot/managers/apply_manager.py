@@ -204,11 +204,14 @@ def _submit(adapter: Any, run: ApplicationRun, job: StoredJob, ctx: _Context, ap
 
 def _set_aside(run: ApplicationRun, unfilled: list[FormQuestion]) -> None:
     """Answers the form would not take (a typeahead with no matching option, say): they leave the answers and become blanks,
-    so the run is needs_review and its record says which fields a person must complete."""
+    so the run is needs_review and its record says which fields a person must complete.
+    An optional equal-opportunity question the form would not take is simply left blank: blank is a valid answer there.
+    """
     gone = {question.id for question in unfilled}
     run.answers = [answer for answer in run.answers if answer.question_id not in gone]
-    run.unresolved = [*run.unresolved, *unfilled]
-    run.not_filled = [question.label for question in unfilled]
+    blocking = [question for question in unfilled if question.required or not application_engine.is_equal_opportunity(question)]
+    run.unresolved = [*run.unresolved, *blocking]
+    run.not_filled = [question.label for question in blocking]
 
 
 def _run_one(

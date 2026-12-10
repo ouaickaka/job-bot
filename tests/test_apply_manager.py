@@ -387,3 +387,18 @@ def test_the_route_check_fails_a_form_that_would_not_take_an_answer(store, monke
     add_job(store, "101", host="a.example.test")
     (row,) = apply_manager.check_routes(store=store, decisions=FakeModel(), clock=CLOCK)
     assert row.result == "FAIL" and "1 answer(s) did not go into the form" in row.note
+
+
+def test_an_optional_equal_opportunity_answer_the_form_would_not_take_is_left_blank_without_blocking():
+    from jobbot.contracts import Answer, ApplicationRun, FormQuestion
+    from jobbot.managers.apply_manager import _set_aside
+
+    religion = FormQuestion("r", "If applicable please specify your religion or belief?", "select", [], False)
+    city = FormQuestion("c", "Where are you located?", "select", [], True)
+    run = ApplicationRun.__new__(ApplicationRun)
+    run.answers = [Answer("r", "Prefer not to say", "default", 1.0), Answer("c", "Wolverhampton", "bank", 1.0)]
+    run.unresolved = []
+    _set_aside(run, [religion, city])
+    assert run.answers == []
+    assert run.not_filled == ["Where are you located?"]
+    assert [q.id for q in run.unresolved] == ["c"]

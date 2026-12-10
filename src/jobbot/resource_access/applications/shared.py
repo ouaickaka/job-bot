@@ -601,7 +601,11 @@ class Form:
     def _shows(self, field: Locator, text: str) -> bool:
         """Whether the widget now shows `text`: its input value, or the visible text of its container."""
         shown = field.evaluate(SHOWN_TEXT)
-        return _loose(text) in _loose(shown) or _compact(text) in _compact(shown)
+        if _loose(text) in _loose(shown) or _compact(text) in _compact(shown):
+            return True
+        # A widget that shows a short form of the pick (a phone country shows "+44" for "United Kingdom +44").
+        brief = _compact(shown)
+        return len(brief) >= 2 and brief in _compact(text)
 
     def _fill_combobox(self, control: Control, value: str) -> bool:
         """Put one option into a combobox. With known options, click the one that matches. Without (a typeahead), type the
@@ -610,11 +614,19 @@ class Form:
         field = self._field(control)
         field.click()
         if question.options:
-            for option in self._visible_options():
-                text = clean_label(option.inner_text())
-                if _loose(text) == _loose(value) or _compact(text) == _compact(value):
-                    option.click()
-                    return self._shows(field, text)
+            # A long list draws only the options that fit, so when the one wanted is not shown, type to narrow it and look again.
+            for narrow in (None, value, value.split("+")[0].strip()):
+                if narrow:
+                    field.fill("")
+                    field.press_sequentially(narrow, delay=20)
+                    self._wait_for_options()
+                for option in self._visible_options():
+                    text = clean_label(option.inner_text())
+                    if _loose(text) == _loose(value) or _compact(text) == _compact(value):
+                        option.click()
+                        return self._shows(field, text)
+            field.press("Escape")
+            field.fill("")
             return False
         for typed in typeahead_attempts(value):
             field.fill("")

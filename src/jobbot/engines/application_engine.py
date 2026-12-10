@@ -203,6 +203,11 @@ def _prefer_not(options: list[str]) -> str | None:
     return None
 
 
+def is_equal_opportunity(question: FormQuestion) -> bool:
+    """Whether a question asks about gender, ethnicity, religion and the like (always optional to answer)."""
+    return bool(_EQUAL_OPPORTUNITY.search(_norm(question.label)))
+
+
 def _location_answer(question: FormQuestion) -> Answer | None:
     """The bank's place of work for a location question. A choice takes the first preferred option the form offers; a
     typeahead (a select with no options until typed in) and free text take the full place. None when a
