@@ -36,6 +36,7 @@ ACTION_TIMEOUT_MS = 15_000
 NAVIGATION_TIMEOUT_MS = 30_000
 SETTLE_MS = 500  # a pause after a click, for a page that changes in place
 SETTLE_NETWORK_MS = 5_000
+LOGIN_STEADY_S = 5  # seconds on a signed-in address before the sign-in window closes
 LOGIN_TIMEOUT_MS = 10 * 60 * 1000  # a person signs in by hand: ten minutes
 FIELD_SELECTOR = "input, select, textarea"
 MAX_LABEL = 300
@@ -299,20 +300,32 @@ def page_evidence(page: Page) -> dict[str, Any]:
 
 
 def sign_in(route: str, start_url: str, done: Callable[[str], bool], *, headless: bool = False) -> None:
-    """Open the site's sign-in page in a visible browser and wait until `done(url)` holds. The owner signs in by hand, once."""
+    """Open the site's sign-in page in a visible browser for the owner to sign in by hand, once. Finished when the page has
+    stayed on a signed-in address (`done(url)`) for a few seconds, so the site has stored its session, or when the owner
+    closes the window. The address is polled rather than awaited: sign-in pages redirect several times, which interrupts
+    a navigation wait."""
     session = Session(route, persistent=True, headless=headless)
     try:
         page = session.start()
         page.goto(start_url, wait_until="domcontentloaded")
-        page.wait_for_url(done, timeout=LOGIN_TIMEOUT_MS)
-        settle(page)  # let the site finish storing its session cookies before the window closes
-        page.wait_for_timeout(3000)
-    except PlaywrightTimeout as exc:
-        raise JobBotError(f"{route}: sign-in was not finished within ten minutes; run `jobbot apply --login {route}` again") from exc
+        steady = 0
+        for _ in range(LOGIN_TIMEOUT_MS // 1000):
+            if page.is_closed():
+                return  # the owner closed the window: the profile keeps whatever the site stored
+            try:
+                page.wait_for_timeout(1000)
+                steady = steady + 1 if done(page.url) else 0
+            except Exception:
+                if page.is_closed():
+                    return
+                steady = 0
+            if steady >= LOGIN_STEADY_S:
+                return
+        raise JobBotError(f"{route}: sign-in was not finished within ten minutes; run `jobbot apply --login {route}` again")
     except JobBotError:
         raise
     except Exception as exc:
-        raise JobBotError(f"{route}: the sign-in window closed before sign-in finished ({type(exc).__name__})") from exc
+        raise JobBotError(f"{route}: the sign-in window failed: {str(exc).splitlines()[0][:200]}") from exc
     finally:
         session.close()
 
