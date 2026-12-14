@@ -227,7 +227,8 @@ def test_typeahead_attempts_fall_back_from_the_city_to_the_country_and_to_other_
 
 def test_a_lever_style_choice_takes_its_question_from_the_label_above_the_list_not_its_option(page):
     page.set_content(
-        """<form><div><div class="application-label"><div class="text">Do you hold an active US security clearance?<span class="required">✱</span></div></div>
+        """<form><div><div class="application-label">
+        <div class="text">Do you hold an active US security clearance?<span class="required">✱</span></div></div>
         <div class="application-field"><ul><li><label><input type="radio" name="c[f0]" value="Yes" required><span>Yes</span></label></li>
         <li><label><input type="radio" name="c[f0]" value="No" required><span>No</span></label></li></ul></div></div></form>"""
     )

@@ -25,5 +25,9 @@ class SmartRecruitersRoute(FormRoute):
             if button is not None:
                 button.click()
                 settle(self.page)
-        if self.page.get_by_text(BLOCKED).count():
-            raise JobBotError("smartrecruiters: the site blocks automated browsers on this advert: apply by hand")
+        for _ in range(20):  # the application page loads late: wait up to ten seconds for its form or the block page
+            if BLOCKED in self.page.inner_text("body"):
+                raise JobBotError("smartrecruiters: the site blocks automated browsers on this advert: apply by hand")
+            if self.page.locator(FIELD_SELECTOR).count() > 1:
+                return
+            self.page.wait_for_timeout(500)
