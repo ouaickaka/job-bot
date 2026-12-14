@@ -8,6 +8,7 @@ import pytest
 from jobbot.contracts import JobBotError
 from jobbot.resource_access import application_access
 from jobbot.resource_access.applications import adapters, register_all
+from jobbot.resource_access.applications.reed import ReedRoute
 from jobbot.resource_access.applications.shared import clean_label, group_controls, host_is, with_path_suffix
 from tests.apply_support import routes as use_routes
 from tests.fakes import FakeRoute
@@ -43,7 +44,7 @@ def _field(i, **overrides):
     ],
 )
 def test_a_route_takes_its_own_urls(route, url):
-    registry = {adapter.name: adapter for adapter in adapters()}
+    registry = {adapter.name: adapter for adapter in [*adapters(), ReedRoute()]}  # Reed is kept, not registered
     assert registry[route].detect(url) is True
 
 
@@ -64,7 +65,7 @@ def test_a_route_takes_its_own_urls(route, url):
     ],
 )
 def test_a_route_refuses_other_hosts_and_other_pages_on_its_host(route, url):
-    registry = {adapter.name: adapter for adapter in adapters()}
+    registry = {adapter.name: adapter for adapter in [*adapters(), ReedRoute()]}  # Reed is kept, not registered
     assert registry[route].detect(url) is False
 
 
@@ -94,7 +95,7 @@ def test_register_all_adds_each_route_once_and_keeps_the_others(monkeypatch):
     register_all()
     register_all()
     names = [route.name for route in application_access.ROUTES]
-    assert names == ["other", "ashby", "greenhouse", "lever", "workable", "smartrecruiters", "reed", "linkedin"]
+    assert names == ["other", "ashby", "greenhouse", "lever", "workable", "smartrecruiters", "linkedin"]
 
 
 def test_a_route_with_no_login_step_says_so(monkeypatch):
@@ -106,10 +107,16 @@ def test_a_route_with_no_login_step_says_so(monkeypatch):
         apply_manager.login("ashby")
 
 
-def test_the_login_routes_are_the_two_that_keep_a_session():
+def test_the_login_route_is_the_one_that_keeps_a_session():
     persistent = sorted(route.name for route in adapters() if getattr(route, "persistent", False))
     with_login = sorted(route.name for route in adapters() if callable(getattr(route, "login", None)))
-    assert persistent == with_login == ["linkedin", "reed"]
+    assert persistent == with_login == ["linkedin"]
+
+
+def test_reed_adverts_are_applied_to_by_hand_while_the_reed_route_is_off(monkeypatch):
+    monkeypatch.setattr(application_access, "ROUTES", [])
+    register_all()
+    assert application_access.select_route("https://www.reed.co.uk/jobs/senior-ai-engineer/45001", "reed") is None
 
 
 def test_use_routes_helper_replaces_the_registry(monkeypatch):
