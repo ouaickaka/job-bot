@@ -633,6 +633,7 @@ class JobStore:
         job_id = self._job_id_of(key)
         if job_id is not None:
             self._refresh_job(job_id)
+        self._conn.commit()  # at once: the no-repeat gate must see this even if the process stops straight after
 
     def job_is_applied(self, key: tuple[str, str]) -> bool:
         """True when any posting of this job has an application with an applied date (what the submit gate checks)."""

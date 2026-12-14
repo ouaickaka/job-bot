@@ -191,6 +191,12 @@ def _submit(adapter: Any, run: ApplicationRun, job: StoredJob, ctx: _Context, ap
     evidence = json.loads(json.dumps(dict(adapter.submit()), default=str))  # plain data, so the record can always be written
     path = application_access.write_evidence(key, evidence)
     run.evidence = {**evidence, "file": str(path)}
+    if evidence.get("form_still_open") and not evidence.get("confirmed"):
+        application_access.clear_submitting(key)
+        raise JobBotError(
+            f"{adapter.name}: the site did not accept the form (it is still open after Submit); not recorded as "
+            f"applied, so it can be tried again; see {evidence.get('screenshot') or path}"
+        )
     ctx.db.record_submission(
         key,
         applied_on=ctx.today,

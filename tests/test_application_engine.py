@@ -386,3 +386,13 @@ def test_university_company_and_language_come_from_the_profile():
 def test_an_ai_notetaker_consent_question_is_answered_yes():
     label = "As part of our interview process, we may use AI notetakers to transcribe conversations for accuracy and efficiency."
     assert value_of(q("n", label, "radio", ["Yes, I consent", "No, I do not consent"], True)) == "Yes, I consent"
+
+
+def test_us_work_questions_get_the_truthful_us_answers_and_uk_ones_the_bank():
+    yn = ["Yes", "No"]
+    assert value_of(q("a", "Are you legally authorized to work in the United States?", "radio", yn, True)) == "No"
+    h1b = "Will you now, or in the future, require sponsorship for employment visa status (e.g. H-1B visa status)?"
+    assert value_of(q("b", h1b, "radio", yn, True)) == "Yes"
+    assert value_of(q("c", "Are you legally authorized to work in the UK?", "radio", yn, True)) == "Yes"
+    assert value_of(q("d", "Will you now or in the future require sponsorship?", "radio", yn, True)) == "No"
+    assert value_of(q("e", "Are you at least 18 years of age?", "radio", yn, True)) == "Yes"

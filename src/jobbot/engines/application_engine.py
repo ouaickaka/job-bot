@@ -102,6 +102,7 @@ _SALARY = re.compile(r"\b(salary|pay expectation|compensation|remuneration)\b")
 _NOT_A_SALARY_FIGURE = re.compile(r"\b(day|daily|hour|hourly|rate|per day|per hour)\b")
 _YEARS = re.compile(r"\byears?\b")
 _EXPERIENCE = re.compile(r"\b(experience|how many|how long)\b")
+_ABROAD = re.compile(r"\b(united states|usa|u\.s\.?|us|america|h ?1 ?b|green card|canada|eu|european union|australia)\b")
 _LINKEDIN = re.compile(r"\blinkedin\b")
 
 # Years of experience, by topic. The config keys hold the numbers; these patterns say which words name the topic.
@@ -193,11 +194,16 @@ def _bank_answer(question: FormQuestion, bank: dict[str, Any]) -> tuple[str, boo
     if kind in CHOICE_KINDS and re.search(r"\b(note ?takers?|transcri\w*|record\w* (the |your )?(interview|conversation|call)s?)\b", label):
         if answers.get("ai_notetaker_consent"):
             return answers["ai_notetaker_consent"], True
+    if kind in CHOICE_KINDS and re.search(r"\b(at least|over|older than) (16|18|21)\b|\b(18|21) (years|or older)\b", label):
+        return "Yes", True  # an adult
     if kind in CHOICE_KINDS:
+        # The bank's work answers are for the UK. A question about another country (the US, an H-1B visa) gets the truthful
+        # answer for that country: not authorised there, so sponsorship would be needed.
+        abroad = bool(_ABROAD.search(label)) and not re.search(r"\b(uk|united kingdom|britain|england)\b", label)
         if _RIGHT_TO_WORK.search(label):
-            return answers["right_to_work_uk"], True
+            return ("No" if abroad else answers["right_to_work_uk"]), True
         if _SPONSORSHIP.search(label):
-            return answers["needs_sponsorship"], True
+            return ("Yes" if abroad else answers["needs_sponsorship"]), True
         if re.search(r"\brelocat\w*", label):
             return answers["willing_to_relocate"], True
         if re.search(r"\btravel\w*", label):

@@ -780,6 +780,10 @@ class FormRoute:
         evidence = page_evidence(self.page)
         confirmed = CONFIRMATION.search(evidence["text"])
         evidence["confirmed"] = bool(confirmed)
+        try:
+            evidence["form_still_open"] = self.submit_button() is not None  # the site refused it (a required field, say)
+        except Exception:
+            evidence["form_still_open"] = False
         evidence["confirmation"] = confirmed.group(0) if confirmed else ""
         if self._last_shot is not None:
             with contextlib.suppress(Exception):

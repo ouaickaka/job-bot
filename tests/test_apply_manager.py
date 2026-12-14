@@ -416,3 +416,24 @@ def test_a_url_no_route_takes_is_reported_as_manual(store, monkeypatch):
     routes(monkeypatch, FakeRoute("alpha", host="a.example.test", questions=FORM))
     row = apply_manager.check_url("https://careers.acme.test/jobs/1", store=store, decisions=FakeModel(), clock=CLOCK)
     assert row.route == "manual" and row.result == "FAIL"
+
+
+def test_a_submit_the_site_refuses_is_failed_not_recorded_and_can_be_tried_again(store, monkeypatch, cv, sleeps):
+    fake = routes(monkeypatch, FakeRoute(questions=FORM, evidence={"confirmed": False, "form_still_open": True}))[0]
+    add_job(store, "21")
+
+    (run,) = run_submit(store, FakeModel(), sleeps, ("reed", "21"))
+
+    assert run.status == "failed" and "did not accept the form" in run.error and fake.submitted == 1
+    assert not store.job_is_applied(("reed", "21"))
+    assert not application_access.submission_in_progress(("reed", "21"))
+
+
+def test_a_submission_is_committed_so_a_new_connection_sees_it(store, monkeypatch, cv, sleeps):
+    routes(monkeypatch, FakeRoute(questions=FORM))
+    add_job(store, "22")
+    run_submit(store, FakeModel(), sleeps, ("reed", "22"))
+    from jobbot.resource_access import job_store
+
+    with job_store.JobStore(store.path) as fresh:
+        assert fresh.job_is_applied(("reed", "22"))
