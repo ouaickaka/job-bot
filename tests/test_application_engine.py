@@ -381,3 +381,8 @@ def test_university_company_and_language_come_from_the_profile():
     assert value_of(q("l", "Language Skill(s) (Check all that apply)", "checkbox", langs, True)) == "English (ENG)"
     answer, _, _, _ = resolve_one(q("h", "High School Name", "textarea", [], False))
     assert answer is None  # a high school is not the university
+
+
+def test_an_ai_notetaker_consent_question_is_answered_yes():
+    label = "As part of our interview process, we may use AI notetakers to transcribe conversations for accuracy and efficiency."
+    assert value_of(q("n", label, "radio", ["Yes, I consent", "No, I do not consent"], True)) == "Yes, I consent"

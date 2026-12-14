@@ -189,6 +189,9 @@ def _bank_answer(question: FormQuestion, bank: dict[str, Any]) -> tuple[str, boo
         return profile["current_company"], False
     if kind in (*CHOICE_KINDS, "checkbox") and re.search(r"\blanguages?\b", label) and profile.get("languages"):
         return profile["languages"], True
+    if kind in CHOICE_KINDS and re.search(r"\b(note ?takers?|transcri\w*|record\w* (the |your )?(interview|conversation|call)s?)\b", label):
+        if answers.get("ai_notetaker_consent"):
+            return answers["ai_notetaker_consent"], True
     if kind in CHOICE_KINDS:
         if _RIGHT_TO_WORK.search(label):
             return answers["right_to_work_uk"], True

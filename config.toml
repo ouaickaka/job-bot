@@ -63,6 +63,7 @@ notice_period = "6 months"
 willing_to_travel = "Yes"
 willing_to_relocate = "No"
 salary_expectation_gbp = 85000
+ai_notetaker_consent = "Yes"  # interviews may be recorded or transcribed by an AI notetaker
 
 [answers.years]
 ai_llm_agentic = 2
