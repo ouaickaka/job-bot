@@ -30,7 +30,10 @@ from jobbot.resource_access.applications.shared import (
 SIGN_IN_URL = "https://www.linkedin.com/login"
 SIGN_IN_MARKS = ("/login", "/authwall", "/checkpoint", "/uas/")
 JOB_PATH = re.compile(r"^/jobs/view/\d+")
-DIALOG = '[role="dialog"]'
+# The Easy Apply modal: a native <dialog> (or a role="dialog" element) headed "Apply to <company>". LinkedIn's message
+# bubbles are role="dialog" too, so the heading is what picks the right one.
+DIALOG = 'dialog[open], [role="dialog"]'
+DIALOG_HEADING = re.compile(r"^\s*Apply to\b", re.IGNORECASE)
 EASY_APPLY = ("Easy Apply.*",)
 NEXT_STEP = ("Next", "Continue( to next step)?", "Review( your application)?")
 DISMISS = ("Dismiss",)
@@ -62,7 +65,14 @@ class LinkedInRoute(FormRoute):
         self.scope().wait_for(state="visible", timeout=ACTION_TIMEOUT_MS)
 
     def scope(self) -> Any:
-        return self.page.locator(DIALOG).last  # the Easy Apply modal is the last dialog opened
+        dialogs = self.page.locator(DIALOG)
+        for position in reversed(range(dialogs.count())):  # the newest matching dialog: the Easy Apply modal
+            dialog = dialogs.nth(position)
+            if DIALOG_HEADING.search(dialog.get_attribute("aria-label") or "") or dialog.get_by_role(
+                "heading", name=DIALOG_HEADING
+            ).count():
+                return dialog
+        return dialogs.filter(has=self.page.get_by_role("heading", name=DIALOG_HEADING)).last  # waited on by navigate()
 
     def fill(self, answers: list[Answer], cv_path: Path | None) -> None:
         """Fill the first step, then walk the modal: each step's answers, then Next or Review, until Submit application shows.
