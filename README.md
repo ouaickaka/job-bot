@@ -155,6 +155,20 @@ still apply to anything you read through it. Tool names are lowercase snake_case
 `sources` takes a comma list or a JSON array, so the tools also work from a shell. Resource URIs are stable and return
 `text/markdown`.
 
+## Running every day (macOS)
+
+`scripts/daily.sh` runs `jobbot daily` and then `jobbot apply --auto`, which applies unattended to the best shortlisted
+jobs a working route can take (UK or remote UK) until the daily cap (`[apply] daily_total`). A form is sent only when
+every required answer is filled; CAPTCHAs, questions without a truthful answer and sites that refuse the form are
+skipped and left for you. The LaunchAgent `~/Library/LaunchAgents/uk.kakapatel.jobbot.daily.plist` runs it at 09:00
+(or when the Mac next wakes); output goes to `data/launchd.log`.
+
+```sh
+launchctl kickstart gui/$(id -u)/uk.kakapatel.jobbot.daily              # run it now
+launchctl bootout gui/$(id -u)/uk.kakapatel.jobbot.daily                # turn it off
+touch data/STOP                                                          # stop all submitting until the file is removed
+```
+
 ## Docker (Linux)
 
 ```sh
