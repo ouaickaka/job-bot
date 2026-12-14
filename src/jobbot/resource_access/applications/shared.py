@@ -723,8 +723,7 @@ class FormRoute:
         return self.session.page
 
     def open(self, job: StoredJob) -> None:
-        # A signed-in site gets a visible window: LinkedIn signs a hidden browser out.
-        self.session = Session(self.name, persistent=self.persistent, headless=not self.persistent)
+        self.session = Session(self.name, persistent=self.persistent)  # headless: only the sign-in step shows a window
         self.session.start()
         self.navigate(job.url or "")
 

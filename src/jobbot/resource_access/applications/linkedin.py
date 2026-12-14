@@ -63,6 +63,9 @@ class LinkedInRoute(FormRoute):
             raise JobBotError("linkedin: no Easy Apply button on this advert: apply by hand")
         button.click()
         self.scope().wait_for(state="visible", timeout=ACTION_TIMEOUT_MS)
+        # The modal is drawn first and its form a moment later: wait for a field or a step button inside it.
+        content = self.scope().locator("input, select, textarea, footer button")
+        content.first.wait_for(state="visible", timeout=ACTION_TIMEOUT_MS)
 
     def scope(self) -> Any:
         dialogs = self.page.locator(DIALOG)

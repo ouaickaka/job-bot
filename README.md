@@ -60,7 +60,7 @@ and it costs money. See [docs/architecture.md](docs/architecture.md) for the lay
 
 The apply step fills an application form in a browser for these sites: Ashby, Greenhouse, Lever, Workable,
 SmartRecruiters and LinkedIn Easy Apply. Any other site stays manual, Reed included (its route is turned off: the sign-in
-did not hold). LinkedIn needs a sign-in, which you do once, and runs in a visible window:
+did not hold). LinkedIn needs a sign-in, which you do once (the only step that opens a window; apply runs are headless):
 
 ```sh
 uv run jobbot apply --login linkedin     # opens a visible browser; sign in; it returns when the feed loads
