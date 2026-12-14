@@ -10,6 +10,7 @@ from jobbot.resource_access import application_access
 from jobbot.resource_access.applications import adapters, register_all
 from jobbot.resource_access.applications.reed import ReedRoute
 from jobbot.resource_access.applications.shared import clean_label, group_controls, host_is, with_path_suffix
+from jobbot.resource_access.applications.smartrecruiters import SmartRecruitersRoute
 from tests.apply_support import routes as use_routes
 from tests.fakes import FakeRoute
 
@@ -44,7 +45,7 @@ def _field(i, **overrides):
     ],
 )
 def test_a_route_takes_its_own_urls(route, url):
-    registry = {adapter.name: adapter for adapter in [*adapters(), ReedRoute()]}  # Reed is kept, not registered
+    registry = {adapter.name: adapter for adapter in [*adapters(), ReedRoute(), SmartRecruitersRoute()]}  # kept, not registered
     assert registry[route].detect(url) is True
 
 
@@ -65,7 +66,7 @@ def test_a_route_takes_its_own_urls(route, url):
     ],
 )
 def test_a_route_refuses_other_hosts_and_other_pages_on_its_host(route, url):
-    registry = {adapter.name: adapter for adapter in [*adapters(), ReedRoute()]}  # Reed is kept, not registered
+    registry = {adapter.name: adapter for adapter in [*adapters(), ReedRoute(), SmartRecruitersRoute()]}  # kept, not registered
     assert registry[route].detect(url) is False
 
 
@@ -95,7 +96,7 @@ def test_register_all_adds_each_route_once_and_keeps_the_others(monkeypatch):
     register_all()
     register_all()
     names = [route.name for route in application_access.ROUTES]
-    assert names == ["other", "ashby", "greenhouse", "lever", "workable", "smartrecruiters", "linkedin"]
+    assert names == ["other", "ashby", "greenhouse", "lever", "workable", "linkedin"]
 
 
 def test_a_route_with_no_login_step_says_so(monkeypatch):
@@ -227,3 +228,9 @@ def test_a_field_with_no_label_is_named_by_its_name_then_by_position():
 def test_a_filled_control_is_recorded_so_a_required_prefilled_field_is_not_blank():
     controls = group_controls([_field(0, name="firstName", label="First name", value="Kaka", filled=True, required=True)])
     assert controls[0].filled is True
+
+
+def test_smartrecruiters_adverts_are_applied_to_by_hand_while_its_route_is_off(monkeypatch):
+    monkeypatch.setattr(application_access, "ROUTES", [])
+    register_all()
+    assert application_access.select_route("https://jobs.smartrecruiters.com/Acme/743999-ai-engineer", "external") is None
