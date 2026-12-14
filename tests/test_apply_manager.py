@@ -437,3 +437,11 @@ def test_a_submission_is_committed_so_a_new_connection_sees_it(store, monkeypatc
 
     with job_store.JobStore(store.path) as fresh:
         assert fresh.job_is_applied(("reed", "22"))
+
+
+def test_a_captcha_after_submit_is_reported_as_apply_by_hand_and_not_recorded(store, monkeypatch, cv, sleeps):
+    routes(monkeypatch, FakeRoute(questions=FORM, evidence={"confirmed": False, "captcha": True, "form_still_open": True}))
+    add_job(store, "23")
+    (run,) = run_submit(store, FakeModel(), sleeps, ("reed", "23"))
+    assert run.status == "failed" and "CAPTCHA" in run.error
+    assert not store.job_is_applied(("reed", "23"))

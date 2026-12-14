@@ -191,6 +191,12 @@ def _submit(adapter: Any, run: ApplicationRun, job: StoredJob, ctx: _Context, ap
     evidence = json.loads(json.dumps(dict(adapter.submit()), default=str))  # plain data, so the record can always be written
     path = application_access.write_evidence(key, evidence)
     run.evidence = {**evidence, "file": str(path)}
+    if evidence.get("captcha") and not evidence.get("confirmed"):
+        application_access.clear_submitting(key)
+        raise JobBotError(
+            f"{adapter.name}: the site asked for a CAPTCHA after Submit; the bot does not solve them, so apply "
+            f"by hand (every answer is in the run record); not recorded as applied"
+        )
     if evidence.get("form_still_open") and not evidence.get("confirmed"):
         application_access.clear_submitting(key)
         raise JobBotError(

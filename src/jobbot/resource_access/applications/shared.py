@@ -780,6 +780,8 @@ class FormRoute:
         evidence = page_evidence(self.page)
         confirmed = CONFIRMATION.search(evidence["text"])
         evidence["confirmed"] = bool(confirmed)
+        challenge = self.page.locator('iframe[title*="challenge" i], iframe[src*="recaptcha/api2/bframe"], iframe[src*="hcaptcha"]')
+        evidence["captcha"] = any(challenge.nth(i).is_visible() for i in range(challenge.count()))
         try:
             evidence["form_still_open"] = self.submit_button() is not None  # the site refused it (a required field, say)
         except Exception:
