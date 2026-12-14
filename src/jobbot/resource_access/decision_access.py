@@ -36,8 +36,9 @@ EXTRACTION_KIND = "extraction"
 WRITER_URL = "https://openrouter.ai/api/v1/chat/completions"
 WRITER_MODEL = "deepseek/deepseek-v4.1-flash-1017"
 WRITER_PROVIDER = {"order": ["cloudflare", "deepinfra"], "allow_fallbacks": False, "data_collection": "deny"}
-WRITER_MAX_TOKENS = 350
+WRITER_MAX_TOKENS = 900  # room for the answer; thinking is off (WRITER_REASONING), so none of it goes on reasoning
 WRITER_TEMPERATURE = 0.3
+WRITER_REASONING = {"enabled": False}  # a thinking model otherwise spends the whole budget thinking and returns no text
 WRITING_KIND = "writing"
 
 
@@ -170,6 +171,7 @@ def write(prompt: str, *, timeout: float = 90, transport: httpx.BaseTransport | 
         "messages": [{"role": "user", "content": prompt}],
         "max_tokens": WRITER_MAX_TOKENS,
         "temperature": WRITER_TEMPERATURE,
+        "reasoning": WRITER_REASONING,
     }
     key = raw_store.key_of(WRITING_KIND, SOURCE, body)
     cached = _cached(WRITING_KIND, key)
@@ -180,7 +182,8 @@ def write(prompt: str, *, timeout: float = 90, transport: httpx.BaseTransport | 
         response = http.request_sync(client, "POST", WRITER_URL, headers=_headers(), json=body, timeout=timeout)
     response.raise_for_status()
     answer = response.json()
-    _remember(WRITING_KIND, key, body, answer, response.status_code)
+    if _completion_text(answer):  # an empty reply (cut off, refused) is not kept, or every retry would repeat it
+        _remember(WRITING_KIND, key, body, answer, response.status_code)
     return _completion_text(answer)
 
 

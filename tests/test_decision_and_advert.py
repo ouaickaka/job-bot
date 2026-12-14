@@ -92,7 +92,8 @@ def test_write_sends_the_writer_model_and_the_data_policy_and_returns_the_text(s
     assert seen["url"] == "https://openrouter.ai/api/v1/chat/completions"
     assert seen["body"]["model"] == "deepseek/deepseek-v4.1-flash-1017"
     assert seen["body"]["provider"] == {"order": ["cloudflare", "deepinfra"], "allow_fallbacks": False, "data_collection": "deny"}
-    assert seen["body"]["max_tokens"] == 350 and seen["body"]["temperature"] == 0.3
+    assert seen["body"]["max_tokens"] == 900 and seen["body"]["temperature"] == 0.3
+    assert seen["body"]["reasoning"] == {"enabled": False}  # thinking would spend the budget and return no text
     assert seen["body"]["messages"] == [{"role": "user", "content": "Write the answer."}]
 
 

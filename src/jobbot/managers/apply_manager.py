@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from jobbot.contracts import Answer, ApplicationRun, FormQuestion, JobBotError, StoredJob, is_applied
-from jobbot.engines import application_engine, disclosure_engine, selection_engine
+from jobbot.engines import application_engine, disclosure_engine, screening_engine, selection_engine
 from jobbot.resource_access import application_access, decision_access, job_store
 from jobbot.resource_access import applications as route_adapters
 from jobbot.utilities import config
@@ -130,7 +130,8 @@ def _ask_writer(question: FormQuestion, job: StoredJob, decisions: Any) -> Answe
         answer = application_engine.parse_answer(text)
         if answer is None:
             return None
-        questions, state = application_engine.fact_check_request(answer, config.EVIDENCE)
+        advert = screening_engine.with_spec(job.description, job.spec_text)
+        questions, state = application_engine.fact_check_request(answer, config.EVIDENCE, advert)
         results, _cost = decisions.decide(questions, state)
     except Exception as exc:
         log.warning("writer failed for %r: %s", question.label[:60], str(exc)[:120])

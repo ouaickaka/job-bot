@@ -222,8 +222,8 @@ def test_the_writer_prompt_is_the_answer_prompt_with_the_advert_as_data():
 
 
 def test_the_writer_answer_needs_a_fact_check_at_the_floor():
-    assert engine.accept_fact_check({"supported": {"noul": 0.9}}) == 0.9
-    assert engine.accept_fact_check({"supported": {"noul": 0.89}}) is None
+    assert engine.accept_fact_check({"supported": {"noul": 0.75}}) == 0.75
+    assert engine.accept_fact_check({"supported": {"noul": 0.74}}) is None
     assert engine.accept_fact_check({}) is None
 
 

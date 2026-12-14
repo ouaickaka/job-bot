@@ -37,7 +37,8 @@ from typing import Any
 from jobbot.contracts import Answer, ApplicationRun, FormQuestion, StoredJob
 from jobbot.engines import answer_prompt, screening_engine, selection_engine
 
-CONFIDENCE_FLOOR = 0.9  # Jev choices and writer fact-checks are accepted at this confidence or more
+CONFIDENCE_FLOOR = 0.9  # Jev choices are accepted at this confidence or more
+FACT_CHECK_FLOOR = 0.75  # a written answer passes its fact-check at this confidence (the owner sends unread answers)
 BANK_CONFIDENCE = 1.0  # bank, cv and default answers are facts from config or the file system, not model guesses
 CHOICE_KINDS = ("select", "radio")
 TEXT_KINDS = ("text", "number")
@@ -388,25 +389,30 @@ def parse_answer(text: str) -> str | None:
     return answer or None
 
 
-def fact_check_request(answer: str, evidence: str) -> tuple[dict, dict]:
-    """(questions, state) for one Jev call: is every claim in the written answer backed by the evidence?"""
+def fact_check_request(answer: str, evidence: str, job_advert: str = "") -> tuple[dict, dict]:
+    """(questions, state) for one Jev call: is every claim in the written answer backed by the evidence? Claims about the
+    employer or the role may rest on the job advert instead; claims about the candidate must rest on the evidence."""
     questions = {
         "supported": {
             "type": "noul",
             "instructions": (
-                "Is every factual claim in the answer supported by the candidate's evidence? A claim, number, date or employer "
-                "that the evidence does not contain makes this false."
+                "Is every factual claim about the candidate in the answer supported by the candidate's evidence? A claim, "
+                "number, date or employer that the evidence does not contain makes this false. Statements about the hiring "
+                "company, its product or the role may instead be supported by the job advert."
             ),
             "criteria": {"true": "Every claim is supported by the evidence", "false": "At least one claim is not in the evidence"},
         }
     }
-    return questions, {"evidence": evidence, "answer": answer}
+    state = {"evidence": evidence, "answer": answer}
+    if job_advert:
+        state["job_advert"] = job_advert[:6000]
+    return questions, state
 
 
 def accept_fact_check(answers: dict[str, Any]) -> float | None:
     """The fact-check confidence when it reaches the floor, else None."""
     value = float((answers.get("supported") or {}).get("noul") or 0.0)
-    return value if value >= CONFIDENCE_FLOOR else None
+    return value if value >= FACT_CHECK_FLOOR else None
 
 
 # --- status, fingerprint, record, and the submit gate ----------------------------------------------
