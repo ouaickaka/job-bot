@@ -364,3 +364,8 @@ def test_optional_vanity_fields_are_left_blank_and_required_ones_are_for_a_perso
         and not blanks(q("h", "How did you hear about us?", "select", ["LinkedIn", "Referral"], False))[0].required
     )
     assert resolve_one(q("h2", "How did you hear about us?", "select", ["LinkedIn", "Referral"], True))[2]  # required: Jev
+
+
+def test_an_address_question_gets_the_place_but_an_email_address_does_not():
+    assert value_of(q("a", "Address", "text", [], True)) == "Wolverhampton, United Kingdom"
+    assert value_of(q("e", "Email address", "text", [], True)) != "Wolverhampton, United Kingdom"

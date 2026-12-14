@@ -100,9 +100,11 @@ READ_FIELDS = r"""(root) => {
   };
   // A question label that sits beside the field rather than on it (a div above the options, say). The nearest label that
   // comes before the field, in the nearest container that has one.
+  // A choice (radio or checkbox) sits deeper, inside its own label and list (Lever: label > li > ul > div), so it looks further up.
   const nearbyNode = (el) => {
     let box = el.parentElement;
-    for (let depth = 0; box && depth < 3; depth += 1, box = box.parentElement) {
+    const reach = (el.type === 'radio' || el.type === 'checkbox') ? 6 : 3;
+    for (let depth = 0; box && depth < reach; depth += 1, box = box.parentElement) {
       let found = null;
       for (const cand of box.querySelectorAll('label, legend, h1, h2, h3, h4, [class*="label"]')) {
         if (cand.contains(el) || cand.querySelector(FIELD)) continue;

@@ -74,7 +74,8 @@ _HEARD_ABOUT = re.compile(r"\bhear about\b|\bhow did you (hear|find)\b")
 # Location questions take the bank's place of work: a preference over the form's options, or a typed city.
 _LOCATION = re.compile(
     r"\b(where are you (located|based|now|living)|where do you (live|work from)|current location|your location|location|"
-    r"current city|city you (live|are based)|which country|country (of residence|you live in|you are based in)|based in|live in)\b"
+    r"current city|city you (live|are based)|which country|country (of residence|you live in|you are based in)|based in|live in|"
+    r"(?<!email )(?<!e-mail )(?<!web )(home |current |postal )?address)\b"
 )
 _NOT_THIS_LOCATION = re.compile(r"\b(relocat\w*|office|interview|preferred|work location|job location|hub|site|travel)\b")
 LOCATION_TEXT = "Wolverhampton, United Kingdom"  # a free-text location field

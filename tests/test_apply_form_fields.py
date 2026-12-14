@@ -223,3 +223,14 @@ def test_typeahead_attempts_fall_back_from_the_city_to_the_country_and_to_other_
     assert typeahead_attempts("Wolverhampton, United Kingdom") == ["Wolverhampton, United Kingdom", "Wolverhampton", "United Kingdom"]
     assert typeahead_attempts("Wolverhampton") == ["Wolverhampton"]
     assert typeahead_attempts("I don't wish to answer")[1:] == ["Prefer not", "Decline", "I don't wish"]
+
+
+def test_a_lever_style_choice_takes_its_question_from_the_label_above_the_list_not_its_option(page):
+    page.set_content(
+        """<form><div><div class="application-label"><div class="text">Do you hold an active US security clearance?<span class="required">✱</span></div></div>
+        <div class="application-field"><ul><li><label><input type="radio" name="c[f0]" value="Yes" required><span>Yes</span></label></li>
+        <li><label><input type="radio" name="c[f0]" value="No" required><span>No</span></label></li></ul></div></div></form>"""
+    )
+    (question,) = Form().read(page.locator("form"))
+    assert question.label == "Do you hold an active US security clearance?"
+    assert question.kind == "radio" and question.options == ["Yes", "No"] and question.required

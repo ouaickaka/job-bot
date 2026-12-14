@@ -6,7 +6,10 @@ Submit: 'Submit application' (or 'Submit').
 
 from __future__ import annotations
 
+from jobbot.contracts import JobBotError
 from jobbot.resource_access.applications.shared import FIELD_SELECTOR, FormRoute, settle, visible_control
+
+BLOCKED = "Access is temporarily restricted"  # SmartRecruiters' bot block page: the advert is applied to by hand
 
 
 class SmartRecruitersRoute(FormRoute):
@@ -16,8 +19,11 @@ class SmartRecruitersRoute(FormRoute):
 
     def navigate(self, url: str) -> None:
         super().navigate(url)
-        if self.page.locator(FIELD_SELECTOR).count() == 0:
+        # The advert page may hold an unrelated field (a search box), so the form is looked for, not any field.
+        if self.page.locator("form " + FIELD_SELECTOR.replace(", ", ", form ")).count() <= 1:
             button = visible_control(self.page, ("Apply", "Apply now", "I'm interested"), roles=("button", "link"))
             if button is not None:
                 button.click()
                 settle(self.page)
+        if self.page.get_by_text(BLOCKED).count():
+            raise JobBotError("smartrecruiters: the site blocks automated browsers on this advert: apply by hand")

@@ -62,6 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
     apply.add_argument("--route", metavar="R", help="only the jobs this route can apply to")
     apply.add_argument("--job", metavar="ID", help="one job, as source:ext_id (default: today's picks)")
     apply.add_argument("--check-routes", action="store_true", help="one dry run per route on one shortlisted job: PASS or FAIL per route")
+    apply.add_argument("--url", metavar="URL", help="one dry run on any live advert, by its address (never submits)")
     apply.add_argument("--login", metavar="ROUTE", help="run a route's login step, for routes that keep a session")
 
     prune = commands.add_parser("prune", help="delete bronze payloads older than N days (linked emails and attachments are kept)")
@@ -122,6 +123,8 @@ def _dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
 
 def _apply(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     """Dry run by default. Exit 1 when a run failed (or a route check failed), 0 otherwise. needs_review is not a failure."""
+    if args.url and (args.login or args.check_routes or args.submit or args.job or args.route):
+        parser.error("--url is a dry run on its own; it never submits")
     if args.login and (args.check_routes or args.submit or args.dry_run or args.job or args.route):
         parser.error("--login runs on its own")
     if args.check_routes and (args.submit or args.dry_run or args.job or args.route):
@@ -130,6 +133,10 @@ def _apply(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         apply_manager.login(args.login)
         log.info("login step for %s finished", args.login)
         return 0
+    if args.url:
+        row = apply_manager.check_url(args.url)
+        _print_checks([row])
+        return 0 if row.result == "PASS" else 1
     if args.check_routes:
         rows = apply_manager.check_routes()
         _print_checks(rows)

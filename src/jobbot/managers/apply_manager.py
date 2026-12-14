@@ -14,6 +14,7 @@ does), so what the user approved is what is sent.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import random
@@ -390,6 +391,33 @@ def check_routes(
         run = _run_one(job, mode=DRY_RUN, ctx=ctx, applied_today=[], probe=True)
         rows.append(_check_row(adapter.name, job, run))
     return rows
+
+
+def check_url(
+    url: str,
+    *,
+    store: job_store.JobStore | None = None,
+    decisions=None,
+    clock: Clock = datetime.now,
+) -> RouteCheck:
+    """One dry run on any live advert, by its address: to test a route that has no shortlisted job. Never submits. The
+    job is not added to the warehouse; its run is recorded under data/applications/url-<hash>/ like any other."""
+    db = _store(store)
+    ctx = _Context(db, _models(decisions), clock, clock().date().isoformat())
+    job = StoredJob(
+        "url",
+        hashlib.sha256(url.encode()).hexdigest()[:12],
+        title="(advert by address)",
+        url=url,
+        apply_type="linkedin_easy_apply" if "linkedin.com/jobs/view/" in url else "external",
+    )
+    adapter = application_access.select_route(job.url, job.apply_type)
+    if adapter is None:
+        return RouteCheck(
+            "manual", f"url:{job.ext_id}", 0, 0, 0, "-", "FAIL", "no route takes this address: it would be applied to by hand"
+        )
+    run = _run_one(job, mode=DRY_RUN, ctx=ctx, applied_today=[], probe=True)
+    return _check_row(adapter.name, job, run)
 
 
 def login(route_name: str) -> None:

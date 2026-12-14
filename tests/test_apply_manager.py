@@ -402,3 +402,17 @@ def test_an_optional_equal_opportunity_answer_the_form_would_not_take_is_left_bl
     assert run.answers == []
     assert run.not_filled == ["Where are you located?"]
     assert [q.id for q in run.unresolved] == ["c"]
+
+
+def test_a_url_check_dry_runs_any_advert_without_submitting(store, monkeypatch, cv):
+    route = FakeRoute("alpha", host="a.example.test", questions=FORM)
+    routes(monkeypatch, route)
+    row = apply_manager.check_url("https://a.example.test/jobs/77", store=store, decisions=FakeModel(), clock=CLOCK)
+    assert row.route == "alpha" and row.result == "PASS"
+    assert not route.submitted
+
+
+def test_a_url_no_route_takes_is_reported_as_manual(store, monkeypatch):
+    routes(monkeypatch, FakeRoute("alpha", host="a.example.test", questions=FORM))
+    row = apply_manager.check_url("https://careers.acme.test/jobs/1", store=store, decisions=FakeModel(), clock=CLOCK)
+    assert row.route == "manual" and row.result == "FAIL"
