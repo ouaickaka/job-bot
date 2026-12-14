@@ -62,6 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
     apply.add_argument("--route", metavar="R", help="only the jobs this route can apply to")
     apply.add_argument("--job", metavar="ID", help="one job, as source:ext_id (default: today's picks)")
     apply.add_argument("--check-routes", action="store_true", help="one dry run per route on one shortlisted job: PASS or FAIL per route")
+    apply.add_argument("--auto", action="store_true", help="apply unattended to the best route-able jobs until today's cap")
     apply.add_argument("--url", metavar="URL", help="one dry run on any live advert, by its address (never submits)")
     apply.add_argument("--login", metavar="ROUTE", help="run a route's login step, for routes that keep a session")
 
@@ -123,6 +124,12 @@ def _dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
 
 def _apply(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     """Dry run by default. Exit 1 when a run failed (or a route check failed), 0 otherwise. needs_review is not a failure."""
+    if args.auto and (args.url or args.login or args.check_routes or args.submit or args.dry_run or args.job or args.route):
+        parser.error("--auto runs on its own")
+    if args.auto:
+        runs = apply_manager.auto()
+        _print_runs(runs)
+        return 1 if any(run.status == "failed" and "Error" in (run.error or "") for run in runs) else 0
     if args.url and (args.login or args.check_routes or args.submit or args.job or args.route):
         parser.error("--url is a dry run on its own; it never submits")
     if args.login and (args.check_routes or args.submit or args.dry_run or args.job or args.route):

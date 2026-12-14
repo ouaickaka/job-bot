@@ -445,3 +445,24 @@ def test_a_captcha_after_submit_is_reported_as_apply_by_hand_and_not_recorded(st
     (run,) = run_submit(store, FakeModel(), sleeps, ("reed", "23"))
     assert run.status == "failed" and "CAPTCHA" in run.error
     assert not store.job_is_applied(("reed", "23"))
+
+
+def test_auto_sends_route_able_jobs_until_the_daily_cap_and_skips_ones_that_need_a_person(store, monkeypatch, cv, sleeps):
+    fake = routes(monkeypatch, FakeRoute(questions=FORM))[0]
+    for ext in ("31", "32", "33"):
+        add_job(store, ext)
+    monkeypatch.setattr(selection_engine, "DAILY_TOTAL", 2)
+    runs = apply_manager.auto(store=store, decisions=FakeModel(), clock=CLOCK, sleep=sleeps.append, jitter=lambda: 1.0)
+    assert [run.status for run in runs] == ["submitted", "submitted"] and fake.submitted == 2
+    assert len(store.applications_applied_on(TODAY)) == 2
+
+
+def test_auto_leaves_out_jobs_in_other_countries_and_jobs_already_applied(store, monkeypatch):
+    routes(monkeypatch, FakeRoute(questions=FORM))
+    job = add_job(store, "41")
+    assert apply_manager._suits_location(job)  # "Remote UK"
+    from dataclasses import replace
+
+    assert not apply_manager._suits_location(replace(job, location="Remote, France; Remote, Germany"))
+    assert apply_manager._suits_location(replace(job, location="London, England"))
+    assert [j.key for j in apply_manager.auto_candidates(store)] == [job.key]

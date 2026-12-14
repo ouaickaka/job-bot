@@ -18,6 +18,7 @@ import hashlib
 import json
 import logging
 import random
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -351,6 +352,78 @@ def submit(
         if run.status == "submitted":
             submitted[0] += 1
         runs.append(run)
+    return runs
+
+
+# A job whose last run ended like this is not tried again by `auto`: a person has to act (or the site blocks the bot).
+_HAND_ONLY = re.compile(r"apply by hand|CAPTCHA|no Easy Apply|blocks automated|no route|did not accept|with no answer", re.IGNORECASE)
+_UK = re.compile(
+    r"\b(uk|united kingdom|england|scotland|wales|britain|london|birmingham|manchester|leeds|bristol|"
+    r"wolverhampton|midlands|emea|europe)\b",
+    re.IGNORECASE,
+)
+_ELSEWHERE = re.compile(
+    r"\b(united states|usa|us|canada|france|germany|spain|netherlands|poland|india|australia|"
+    r"singapore|toronto|new york|san francisco|berlin|paris|amsterdam)\b",
+    re.IGNORECASE,
+)
+AUTO_MAX_TRIES = 20  # forms opened in one auto run at most, so a day of hard forms cannot run for hours
+
+
+def _suits_location(job: StoredJob) -> bool:
+    """UK, or remote without naming only other countries ("Remote, France; Remote, Germany" is out)."""
+    place = job.location or ""
+    if _UK.search(place):
+        return True
+    return bool(re.search(r"\bremote\b", place, re.IGNORECASE)) and not _ELSEWHERE.search(place)
+
+
+def auto_candidates(db: job_store.JobStore) -> list[StoredJob]:
+    """Shortlisted jobs a working route can apply to, not applied yet, in a suitable place, best score first. A job whose
+    last run needs a person (apply by hand, a CAPTCHA) is left out."""
+    seen: set[tuple[str, str]] = set()
+    jobs = []
+    for job in [*db.screened_shortlist(), *db.shortlist()]:
+        if job.key in seen or db.job_is_applied(job.key) or _route_name(job) in (None, "manual"):
+            continue
+        seen.add(job.key)
+        if not _suits_location(job):
+            continue
+        last = application_access.read_run(job.key) or {}
+        if _HAND_ONLY.search(str(last.get("error") or "")):
+            continue
+        jobs.append(job)
+    return sorted(jobs, key=lambda job: -(job.final_score or 0))
+
+
+def auto(
+    *,
+    store: job_store.JobStore | None = None,
+    decisions=None,
+    clock: Clock = datetime.now,
+    sleep: Callable[[float], None] = time.sleep,
+    jitter: Callable[[], float] = _jitter,
+) -> list[ApplicationRun]:
+    """Apply, unattended, to the best jobs a route can take until today's cap is reached. Each job is filled and sent only
+    when every required answer is in (the same gates as submit); the rest are recorded and skipped."""
+    db = _store(store)
+    ctx = _Context(db, _models(decisions), clock, clock().date().isoformat())
+    applied_today = db.applications_applied_on(ctx.today)
+    runs: list[ApplicationRun] = []
+    sent = [0]
+
+    def pace() -> None:
+        if sent[0]:
+            sleep(jitter())
+
+    for job in auto_candidates(db)[:AUTO_MAX_TRIES]:
+        if len(applied_today) >= selection_engine.DAILY_TOTAL:
+            break
+        run = _run_one(job, mode=SUBMIT, ctx=ctx, applied_today=applied_today, pace=pace)
+        if run.status == "submitted":
+            sent[0] += 1
+        runs.append(run)
+    log.info("auto: %d sent, %d tried, %d applied today", sent[0], len(runs), len(applied_today))
     return runs
 
 
