@@ -46,8 +46,8 @@ def test_contact_details_come_from_the_profile():
 
 
 def test_a_name_field_about_something_else_is_not_the_candidate_name():
-    answer, unresolved, _, _ = resolve_one(q("u", "Name of your university"))
-    assert answer is None and unresolved
+    answer, _, _, _ = resolve_one(q("u", "Name of your university"))
+    assert answer is not None and answer.value == "Birmingham City University"  # the university, never the candidate's name
 
 
 def test_right_to_work_and_sponsorship_are_the_bank_answers_on_yes_no_questions():
@@ -369,3 +369,15 @@ def test_optional_vanity_fields_are_left_blank_and_required_ones_are_for_a_perso
 def test_an_address_question_gets_the_place_but_an_email_address_does_not():
     assert value_of(q("a", "Address", "text", [], True)) == "Wolverhampton, United Kingdom"
     assert value_of(q("e", "Email address", "text", [], True)) != "Wolverhampton, United Kingdom"
+
+
+def test_university_company_and_language_come_from_the_profile():
+    unis = ["Aston University", "Birmingham City University", "Other - Not Listed"]
+    attended = "Which university are you currently attending or did you last attend?"
+    assert value_of(q("u", attended, "select", unis, True)) == "Birmingham City University"
+    assert value_of(q("u2", "Which university did you attend?", "select", ["Aston University", "Other"], True)) == "Other"
+    assert value_of(q("c", "Current company", "text", [], False)) == "Your Claim Matters"
+    langs = ["English (ENG)", "Spanish (SPA)", "French (FRA)"]
+    assert value_of(q("l", "Language Skill(s) (Check all that apply)", "checkbox", langs, True)) == "English (ENG)"
+    answer, _, _, _ = resolve_one(q("h", "High School Name", "textarea", [], False))
+    assert answer is None  # a high school is not the university

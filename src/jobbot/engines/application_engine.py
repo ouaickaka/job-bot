@@ -176,6 +176,19 @@ def _bank_answer(question: FormQuestion, bank: dict[str, Any]) -> tuple[str, boo
         contact = _contact(label, bank["profile"])
         if contact is not None:
             return contact, False
+    profile = bank["profile"]
+    if re.search(r"\b(universit\w*|college|school)\b", label) and not re.search(r"\bhigh school\b", label) and profile.get("university"):
+        if kind in CHOICE_KINDS and question.options:
+            named = option_for(question.options, profile["university"])
+            other = next((option for option in question.options if _loose(option).startswith("other")), None)
+            if named or other:
+                return named or other, False
+        elif kind in TEXT_KINDS:
+            return profile["university"], False
+    if kind == "text" and re.search(r"\b(current|present) (company|employer)\b", label) and profile.get("current_company"):
+        return profile["current_company"], False
+    if kind in (*CHOICE_KINDS, "checkbox") and re.search(r"\blanguages?\b", label) and profile.get("languages"):
+        return profile["languages"], True
     if kind in CHOICE_KINDS:
         if _RIGHT_TO_WORK.search(label):
             return answers["right_to_work_uk"], True
@@ -243,6 +256,9 @@ def _answer_one(question: FormQuestion, bank: dict[str, Any], cv_path: str | Non
             return Answer(question.id, str(cv_path), "cv", BANK_CONFIDENCE)
         return None
     if question.kind == "checkbox":
+        if question.options and re.search(r"\blanguages?\b", label) and bank["profile"].get("languages"):
+            option = option_for(question.options, bank["profile"]["languages"], prefix=True)
+            return Answer(question.id, option, "bank", BANK_CONFIDENCE) if option else None
         return _consent(question)
     # Equal opportunity is decided before anything else reads the question: a decline option or blank, never a guess and never
     # a model. A text or essay box for one of these is left blank too.

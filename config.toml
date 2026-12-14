@@ -51,6 +51,9 @@ email = "ouaickaka@icloud.com"
 phone = "07739049134"
 location = "Wolverhampton, UK"
 linkedin = "linkedin.com/in/kakapatel"
+current_company = "Your Claim Matters"
+university = "Birmingham City University"  # BA (Hons) Accounting and Finance, 2018-2022 (from the CV)
+languages = "English"
 cv_pdf = "~/Documents/Finances/Kaka_Patel_CV_2026-2027.pdf"
 
 [answers]
