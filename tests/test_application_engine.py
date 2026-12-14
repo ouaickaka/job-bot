@@ -396,3 +396,10 @@ def test_us_work_questions_get_the_truthful_us_answers_and_uk_ones_the_bank():
     assert value_of(q("c", "Are you legally authorized to work in the UK?", "radio", yn, True)) == "Yes"
     assert value_of(q("d", "Will you now or in the future require sponsorship?", "radio", yn, True)) == "No"
     assert value_of(q("e", "Are you at least 18 years of age?", "radio", yn, True)) == "Yes"
+
+
+def test_a_driving_licence_question_is_answered_yes():
+    yn = ["Yes", "No"]
+    assert value_of(q("d", "Do you hold a full UK driving licence?", "radio", yn, True)) == "Yes"
+    answer, _, _, _ = resolve_one(q("e", "Do you own a car?", "radio", yn, True))
+    assert answer is None or answer.source != "bank"  # driving is known; owning a car is not

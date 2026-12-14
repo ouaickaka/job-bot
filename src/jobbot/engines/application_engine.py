@@ -194,6 +194,15 @@ def _bank_answer(question: FormQuestion, bank: dict[str, Any]) -> tuple[str, boo
     if kind in CHOICE_KINDS and re.search(r"\b(note ?takers?|transcri\w*|record\w* (the |your )?(interview|conversation|call)s?)\b", label):
         if answers.get("ai_notetaker_consent"):
             return answers["ai_notetaker_consent"], True
+    if (
+        kind in CHOICE_KINDS
+        and answers.get("driving_licence")
+        and re.search(
+            r"\b(driving licen[cs]e|driver.?s licen[cs]e|full (uk )?licen[cs]e|can you drive|able to drive)\b",
+            label,
+        )
+    ):
+        return answers["driving_licence"], True
     if kind in CHOICE_KINDS and re.search(r"\b(at least|over|older than) (16|18|21)\b|\b(18|21) (years|or older)\b", label):
         return "Yes", True  # an adult
     if kind in CHOICE_KINDS:

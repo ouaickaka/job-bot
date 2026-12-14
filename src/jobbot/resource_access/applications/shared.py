@@ -164,6 +164,19 @@ READ_FIELDS = r"""(root) => {
     }
     return false;
   };
+  // The visible text of a choice (radio or checkbox): its <label> text, else the text in the box around it that holds no
+  // other field (LinkedIn puts "Yes" in a <p> beside the input, and the question in the input's aria-label).
+  const shownText = (el, type) => {
+    if (type !== 'radio' && type !== 'checkbox') return '';
+    const labelled = Array.from(el.labels || []).map(textOf).join(' ').trim();
+    if (labelled) return labelled;
+    let box = el.parentElement, best = '';
+    for (let depth = 0; box && depth < 3; depth += 1, box = box.parentElement) {
+      if (box.querySelectorAll(FIELD).length > 1) break;
+      best = textOf(box) || best;
+    }
+    return best;
+  };
   const skip = new Set(['hidden', 'submit', 'button', 'reset', 'image']);
   const out = [];
   Array.from(scope.querySelectorAll(FIELD)).forEach((el, i) => {
@@ -189,7 +202,7 @@ READ_FIELDS = r"""(root) => {
     out.push({
       i, tag, type, role: el.getAttribute('role') || (el.getAttribute('aria-autocomplete') ? 'combobox' : ''),
       name: el.getAttribute('name') || '', id: el.id || '',
-      value: el.value || '', label: own, group, nearby: nearbyText, filled, sel: handleOf(el, tag, type, i),
+      value: el.value || '', label: own, shown: shownText(el, type), group, nearby: nearbyText, filled, sel: handleOf(el, tag, type, i),
       required: el.required || el.getAttribute('aria-required') === 'true' || comboRequired(el) || requiredMarked(el, nearby)
         || /[*\u2731]/.test([own, group, nearbyText].join(' ')),
       options: tag === 'select' ? Array.from(el.options).filter((o) => o.value !== '' && !o.disabled).map((o) => clean(o.textContent)) : [],
@@ -426,6 +439,27 @@ def _compact(text: str) -> str:
     return re.sub(r"[^0-9a-z]", "", text.lower())
 
 
+def _tick(box: Locator) -> None:
+    """Tick a radio button or checkbox. Many sites hide the real input under a styled label, which takes the click: then
+    the input's label is clicked instead, and the input is checked to be ticked."""
+    try:
+        box.check(timeout=4000)
+        return
+    except PlaywrightTimeout:
+        pass
+    box_id = box.get_attribute("id")
+    label = box.page.locator(f'label[for="{box_id}"]') if box_id else box.locator("xpath=ancestor::label[1]")
+    if label.count():
+        label.first.click()
+    else:
+        box.check(force=True)
+    # The site may redraw the input after the click (a new id), so the old locator can no longer answer. A route that walks
+    # steps re-reads the page and stops on a required answer that is still blank, so a lost locator is not an error here.
+    with contextlib.suppress(PlaywrightTimeout):
+        if not box.is_checked(timeout=2000):
+            box.check(force=True, timeout=2000)
+
+
 def _loose(text: str) -> str:
     return " ".join(text.strip().lower().split()).rstrip(".")
 
@@ -494,6 +528,12 @@ def _question(members: list[dict[str, Any]], taken: set[str]) -> FormQuestion:
         options = [clean_label(option) for option in first["options"]]
     elif grouped:
         options = [clean_label(member["label"] or member["value"]) for member in members]
+        shown = [clean_label(member.get("shown") or "") for member in members]
+        if len(members) > 1 and len(set(options)) == 1 and all(shown) and len(set(shown)) == len(shown):
+            # Every input carries the question as its label (LinkedIn): the options are the texts shown beside them,
+            # and the shared label is the question.
+            options = shown
+            first = {**first, "group": first["group"] or first["label"]}
     order = (first["group"], first["nearby"], first["label"]) if grouped else (first["label"], first["nearby"], first["group"])
     asked = next((text for text in order if text), "")
     label = clean_label(asked or first["name"] or first["id"] or "question")
@@ -599,11 +639,11 @@ class Form:
             position = _option_position(question, value)
             self._field(control).select_option(label=question.options[position])
         elif question.kind == "radio" or (question.kind == "checkbox" and question.options):
-            self._field(control, _option_position(question, value)).check()
+            _tick(self._field(control, _option_position(question, value)))
         elif question.kind == "checkbox":
             if not _truthy(value):
                 return False
-            self._field(control).check()
+            _tick(self._field(control))
         return True
 
     # --- comboboxes: react-select style (options read by opening) and typeahead (options found by typing) ---

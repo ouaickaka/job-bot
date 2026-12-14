@@ -40,6 +40,7 @@ NEXT_STEP = ("Next", "Continue( to next step)?", "Review( your application)?")
 DISMISS = ("Dismiss",)
 DISCARD = ("Discard",)
 MAX_STEPS = 8
+CV_FILE = re.compile(r"\.(pdf|docx?|rtf|txt)\s*$", re.IGNORECASE)
 
 
 def _signed_in(url: str) -> bool:
@@ -71,14 +72,11 @@ class LinkedInRoute(FormRoute):
         content.first.wait_for(state="visible", timeout=ACTION_TIMEOUT_MS)
 
     def scope(self) -> Any:
-        dialogs = self.page.locator(DIALOG)
-        for position in reversed(range(dialogs.count())):  # the newest matching dialog: the Easy Apply modal
-            dialog = dialogs.nth(position)
-            if DIALOG_HEADING.search(dialog.get_attribute("aria-label") or "") or dialog.get_by_role(
-                "heading", name=DIALOG_HEADING
-            ).count():
-                return dialog
-        return dialogs.filter(has=self.page.get_by_role("heading", name=DIALOG_HEADING)).last  # waited on by navigate()
+        """The Easy Apply modal, found by what it says rather than by position: LinkedIn's message bubbles are dialogs too,
+        and their place in the page changes, so a position would later point at a bubble."""
+        headed = self.page.locator(DIALOG).filter(has=self.page.get_by_role("heading", name=DIALOG_HEADING))
+        labelled = self.page.locator('[role="dialog"][aria-label^="Apply to" i], dialog[aria-label^="Apply to" i]')
+        return headed.or_(labelled).last
 
     def fill(self, answers: list[Answer], cv_path: Path | None) -> None:
         """Fill the first step, then walk the modal: each step's answers, then Next or Review, until Submit application shows.
@@ -111,6 +109,8 @@ class LinkedInRoute(FormRoute):
     def _answer_new(self, questions: list[FormQuestion], pending: list[Answer]) -> None:
         """A later step's questions were not on the form when the answers were made: ask the manager's answerer for them
         (the same rules, bank and models), and keep both so the run record lists every question and answer."""
+        # The resume step lists the CVs already on the profile as radio buttons, newest picked: that choice is kept.
+        questions = [q for q in questions if not (q.options and all(CV_FILE.search(option) for option in q.options))]
         answered = {answer.question_id for answer in [*pending, *self.extra_answers]}
         new = [q for q in questions if q.id not in answered and not self.form.controls[q.id].filled and q.id not in self._seen]
         self._seen.update(q.id for q in questions)

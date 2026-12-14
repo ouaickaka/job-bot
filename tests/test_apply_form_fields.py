@@ -235,3 +235,12 @@ def test_a_lever_style_choice_takes_its_question_from_the_label_above_the_list_n
     (question,) = Form().read(page.locator("form"))
     assert question.label == "Do you hold an active US security clearance?"
     assert question.kind == "radio" and question.options == ["Yes", "No"] and question.required
+
+
+def test_a_linkedin_style_choice_takes_its_options_from_the_text_beside_each_input(page):
+    question_text = "Will you now or in the future require sponsorship for employment visa status?"
+    row = '<div><div><input id="{i}" aria-label="{q}" type="radio" name="g1"><label for="{i}"></label></div><div><p>{t}</p></div></div>'
+    page.set_content("<form>" + row.format(i="a", q=question_text, t="Yes") + row.format(i="b", q=question_text, t="No") + "</form>")
+    (question,) = Form().read(page.locator("form"))
+    assert question.options == ["Yes", "No"]
+    assert question.label == question_text
