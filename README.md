@@ -58,16 +58,16 @@ and it costs money. See [docs/architecture.md](docs/architecture.md) for the lay
 
 ## Application routes (browser forms)
 
-The apply step fills an application form in a headless browser for these sites: Ashby, Greenhouse, Lever, Workable,
-SmartRecruiters, Reed and LinkedIn Easy Apply. Any other site stays manual. Two routes need a sign-in, which you do once:
+The apply step fills an application form in a browser for these sites: Ashby, Greenhouse, Lever, Workable,
+SmartRecruiters and LinkedIn Easy Apply. Any other site stays manual, Reed included (its route is turned off: the sign-in
+did not hold). LinkedIn needs a sign-in, which you do once, and runs in a visible window:
 
 ```sh
 uv run jobbot apply --login linkedin     # opens a visible browser; sign in; it returns when the feed loads
-uv run jobbot apply --login reed         # opens Reed's sign-in page; returns once you have left it
 uv run jobbot apply --check-routes       # one dry run per route on a shortlisted job of that route: PASS or FAIL
 ```
 
-The sign-in lives in `data/browser/linkedin/` and `data/browser/reed/`. Keep `data/` private. The route checks use
+The sign-in lives in `data/browser/linkedin/` and `data/browser/linkedin.state.json`. Keep `data/` private. The route checks use
 the warehouse: a route with no shortlisted job reports FAIL with that reason. They never submit.
 
 ## Data outputs (under `data/`, git-ignored)
@@ -75,7 +75,7 @@ the warehouse: a route with no shortlisted job reports FAIL with that reason. Th
 `warehouse.db` (silver and gold: jobs, sources, screenings, matches, applications, replies), `bronze/` (every raw
 payload, gzip, content addressed, with `bronze/manifest.db`), `shortlist.md`, `screened.md`, `ats.md`, `today.md`,
 `learning.md`, `replies.md`, `cvs/` (tailored PDFs and their markdown), `attachments/` (job-related mail attachments),
-`ats_slugs.json`, `last_run.json` (timings of the last run), `problems.jsonl` (problems reported through the MCP server, one JSON line each), `applications/<source>-<ext_id>/` (per job: `run.json` with every question, answer and its source; `evidence.json` after a submit; screenshots; `submitting.json` while a submit is in progress), `browser/<route>/` (sign-in profiles for LinkedIn and Reed). While `data/STOP` exists, nothing is submitted. A pre-medallion `jobs.db` is read once by
+`ats_slugs.json`, `last_run.json` (timings of the last run), `problems.jsonl` (problems reported through the MCP server, one JSON line each), `applications/<source>-<ext_id>/` (per job: `run.json` with every question, answer and its source; `evidence.json` after a submit; screenshots; `submitting.json` while a submit is in progress), `browser/<route>/` (the LinkedIn sign-in profile). While `data/STOP` exists, nothing is submitted. A pre-medallion `jobs.db` is read once by
 `migrate-legacy`; the bot refuses to start on it until that has run.
 
 ## Costs
