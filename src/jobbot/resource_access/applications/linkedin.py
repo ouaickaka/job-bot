@@ -12,6 +12,7 @@ is sent. The manager would need a read-answer-fill loop to answer later steps fr
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import ParseResult, urlparse
@@ -51,6 +52,8 @@ class LinkedInRoute(FormRoute):
     apply_types = ("linkedin_easy_apply",)
     persistent = True
     submit_names = ("Submit application",)
+    # Set by the apply manager before fill: answers for questions that appear on a later step (list in, list out).
+    answerer: Callable[[list[FormQuestion]], list[Answer]] | None = None
 
     def accepts(self, parts: ParseResult) -> bool:
         return JOB_PATH.match(parts.path) is not None
@@ -81,6 +84,8 @@ class LinkedInRoute(FormRoute):
         """Fill the first step, then walk the modal: each step's answers, then Next or Review, until Submit application shows.
         Nothing here clicks the submit button."""
         pending = list(answers)
+        self.extra_questions, self.extra_answers = [], []
+        self._seen = set(self.form.controls)
         self._fill_step(pending, cv_path)
         previous = set(self.form.controls)
         for step in range(1, MAX_STEPS + 1):
@@ -95,12 +100,26 @@ class LinkedInRoute(FormRoute):
             ids = {question.id for question in questions}
             if ids and ids == previous:
                 raise JobBotError(f"linkedin: Easy Apply did not move past step {step}: a required answer is missing; nothing was sent")
+            self._answer_new(questions, pending)
             self._fill_step(pending, cv_path)
             blank = [question.label for question in questions if self._blank(question)]
             if blank:
                 raise JobBotError(f"linkedin: step {step + 1} asks for {'; '.join(blank)[:200]}, with no answer; nothing was sent")
             previous = ids
         raise JobBotError(f"linkedin: Easy Apply has more than {MAX_STEPS} steps; nothing was sent")
+
+    def _answer_new(self, questions: list[FormQuestion], pending: list[Answer]) -> None:
+        """A later step's questions were not on the form when the answers were made: ask the manager's answerer for them
+        (the same rules, bank and models), and keep both so the run record lists every question and answer."""
+        answered = {answer.question_id for answer in [*pending, *self.extra_answers]}
+        new = [q for q in questions if q.id not in answered and not self.form.controls[q.id].filled and q.id not in self._seen]
+        self._seen.update(q.id for q in questions)
+        if not new or self.answerer is None:
+            return
+        self.extra_questions.extend(new)
+        answers = list(self.answerer(new))
+        self.extra_answers.extend(answers)
+        pending.extend(answers)
 
     def _fill_step(self, pending: list[Answer], cv_path: Path | None) -> None:
         ready = [answer for answer in pending if answer.question_id in self.form.controls]

@@ -42,7 +42,8 @@ LOGIN_TIMEOUT_MS = 10 * 60 * 1000  # a person signs in by hand: ten minutes
 FIELD_SELECTOR = "input, select, textarea"
 MAX_LABEL = 300
 MAX_CANDIDATES = 5
-EVIDENCE_TEXT = 600
+CONFIRMATION = re.compile(r"\b(thank(s| you)[^.]{0,40}appl|application (was )?(submitted|sent|received)|we.ve received)", re.I)
+EVIDENCE_TEXT = 6000  # enough to hold a thank-you message below the advert text
 INSTALL_HINT = "Chromium is not installed for Playwright: run `uv run playwright install chromium` in the project"
 
 # Runs in the browser, once per read. `root` is the form element (a Locator scope) or undefined (a page or frame).
@@ -747,8 +748,11 @@ class FormRoute:
             raise JobBotError(f"{self.name}: no submit button ({' / '.join(self.submit_names)}) on the form: nothing was sent")
         return unfilled
 
+    _last_shot: Path | None = None
+
     def screenshot(self, path: Path) -> None:
         screenshot_page(self.page, path)
+        self._last_shot = path
 
     # submitting
 
@@ -768,7 +772,17 @@ class FormRoute:
             raise JobBotError(f"{self.name}: no submit button on the form: nothing was sent")
         button.click()
         settle(self.page)
-        return page_evidence(self.page)
+        self.page.wait_for_timeout(3000)  # a thank-you message is often drawn after the network goes quiet
+        evidence = page_evidence(self.page)
+        confirmed = CONFIRMATION.search(evidence["text"])
+        evidence["confirmed"] = bool(confirmed)
+        evidence["confirmation"] = confirmed.group(0) if confirmed else ""
+        if self._last_shot is not None:
+            with contextlib.suppress(Exception):
+                after = self._last_shot.with_name("after-submit.png")
+                screenshot_page(self.page, after)
+                evidence["screenshot"] = str(after)
+        return evidence
 
     # closing
 

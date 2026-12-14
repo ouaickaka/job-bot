@@ -246,7 +246,16 @@ def _run_one(
         cv = _cv_for(job)
         run.answers, run.unresolved = _answer(job, run.questions, ctx.decisions, cv)
         run.cv_path = str(cv) if cv else None
+        if hasattr(adapter, "answerer"):  # a route with later steps (LinkedIn) asks for those steps' answers as it reaches them
+            adapter.answerer = lambda questions: _answer(job, questions, ctx.decisions, cv)[0]
         unfilled = list(adapter.fill(run.answers, cv) or [])
+        later_questions = list(getattr(adapter, "extra_questions", []) or [])
+        if later_questions:
+            later_answers = list(getattr(adapter, "extra_answers", []) or [])
+            got = {answer.question_id for answer in later_answers}
+            run.questions += later_questions
+            run.answers += later_answers
+            run.unresolved += [question for question in later_questions if question.id not in got]
         if unfilled:
             _set_aside(run, unfilled)
         shot = application_access.screenshot_path(key, FORM_SCREENSHOT)
