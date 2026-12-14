@@ -50,7 +50,8 @@ INSTALL_HINT = "Chromium is not installed for Playwright: run `uv run playwright
 # It returns every visible field in document order; the index is the field's position in querySelectorAll, which is the
 # position Playwright's locator("input, select, textarea").nth() uses too.
 OPTION = '[role="option"]'
-OPTION_WAIT_MS = 1500  # a list that opens on a click, or on typing, is given this long to appear
+OPTION_WAIT_MS = 4000  # a list that opens on a click, or on typing, is given this long to appear (lookups can be slow)
+TYPEAHEAD_PAUSE_MS = 800  # after typing, so the list shows this search's results, not the last one's
 # Typeahead picks: a location typeahead holds the bank's place of work, so the preferred words are the ones it is most likely to show.
 TYPEAHEAD_PREFERENCES = ("Wolverhampton", "West Midlands", "United Kingdom")
 
@@ -675,6 +676,7 @@ class Form:
         for typed in typeahead_attempts(value):
             field.fill("")
             field.press_sequentially(typed, delay=30)
+            field.page.wait_for_timeout(TYPEAHEAD_PAUSE_MS)
             options = self._wait_for_options()
             texts = [clean_label(option.inner_text()) for option in options]
             position = typeahead_choice(texts, typed)
@@ -732,7 +734,9 @@ class FormRoute:
 
     def navigate(self, url: str) -> None:
         """Go to the form. Routes override this to add the URL suffix or the click that opens the form."""
-        self.page.goto(url, wait_until="domcontentloaded")
+        self.page.goto(url, wait_until="commit")  # a slow page still opens; its content is waited for below
+        with contextlib.suppress(PlaywrightTimeout):
+            self.page.wait_for_load_state("domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS * 2)
         settle(self.page)
 
     def scope(self) -> Any:
