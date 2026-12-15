@@ -6,6 +6,7 @@ Personal details are hardcoded on purpose: this is a personal project.
 
 from __future__ import annotations
 
+import os
 import tomllib
 from pathlib import Path
 
@@ -22,7 +23,7 @@ ATTACHMENTS_DIR = DATA_DIR / "attachments"
 LEGACY_DB_NAME = "jobs.db"  # pre-medallion database, read only by `jobbot migrate-legacy`
 WAREHOUSE_DB_NAME = "warehouse.db"  # silver and gold tables
 SECRETS_DIR = Path.home() / ".config" / "job-bot"
-CV_MARKDOWN = Path.home() / "Documents" / "Finances" / "Kaka_Patel_CV_2026_2page.md"
+CV_MARKDOWN = Path(os.environ.get("JOBBOT_CV_MARKDOWN", Path.home() / "Documents" / "Finances" / "Kaka_Patel_CV_2026_2page.md"))
 MANUAL_APPLICATION_LOG = Path.home() / "Documents" / "Finances" / "Job_applications_2026.md"
 MAILBOX_HOST = "imap.mail.me.com"
 MAILBOX_PORT = 993

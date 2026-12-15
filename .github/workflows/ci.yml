@@ -21,4 +21,6 @@ jobs:
       - name: Lint
         run: uv run ruff check .
       - name: Test
+        env:
+          JOBBOT_CV_MARKDOWN: ${{ github.workspace }}/tests/fixtures/base_cv.md
         run: uv run pytest -q
