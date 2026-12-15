@@ -192,6 +192,12 @@ def _submit(adapter: Any, run: ApplicationRun, job: StoredJob, ctx: _Context, ap
     evidence = json.loads(json.dumps(dict(adapter.submit()), default=str))  # plain data, so the record can always be written
     path = application_access.write_evidence(key, evidence)
     run.evidence = {**evidence, "file": str(path)}
+    if evidence.get("email_code"):
+        application_access.clear_submitting(key)
+        raise JobBotError(
+            f"{adapter.name}: the site emailed a security code and waits for it; apply by hand (the answers are "
+            f"in the run record); not recorded as applied"
+        )
     if evidence.get("captcha") and not evidence.get("confirmed"):
         application_access.clear_submitting(key)
         raise JobBotError(
@@ -356,7 +362,9 @@ def submit(
 
 
 # A job whose last run ended like this is not tried again by `auto`: a person has to act (or the site blocks the bot).
-_HAND_ONLY = re.compile(r"apply by hand|CAPTCHA|no Easy Apply|blocks automated|no route|did not accept|with no answer", re.IGNORECASE)
+_HAND_ONLY = re.compile(
+    r"apply by hand|CAPTCHA|no Easy Apply|blocks automated|no route|did not accept|with no answer|security code", re.IGNORECASE
+)
 _UK = re.compile(
     r"\b(uk|united kingdom|england|scotland|wales|britain|london|birmingham|manchester|leeds|bristol|"
     r"wolverhampton|midlands|emea|europe)\b",

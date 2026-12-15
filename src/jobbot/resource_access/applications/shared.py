@@ -42,6 +42,7 @@ LOGIN_TIMEOUT_MS = 10 * 60 * 1000  # a person signs in by hand: ten minutes
 FIELD_SELECTOR = "input, select, textarea"
 MAX_LABEL = 300
 MAX_CANDIDATES = 5
+EMAIL_CODE = re.compile(r"\b(security|verification) code\b|code (was|has been) sent to your email|enter the code", re.I)
 CONFIRMATION = re.compile(r"\b(thank(s| you)[^.]{0,40}appl|application (was )?(submitted|sent|received)|we.ve received)", re.I)
 EVIDENCE_TEXT = 6000  # enough to hold a thank-you message below the advert text
 INSTALL_HINT = "Chromium is not installed for Playwright: run `uv run playwright install chromium` in the project"
@@ -822,6 +823,8 @@ class FormRoute:
         evidence["confirmed"] = bool(confirmed)
         challenge = self.page.locator('iframe[title*="challenge" i], iframe[src*="recaptcha/api2/bframe"], iframe[src*="hcaptcha"]')
         evidence["captcha"] = any(challenge.nth(i).is_visible() for i in range(challenge.count()))
+        # Greenhouse (and others) may email a security code and wait for it before the application counts.
+        evidence["email_code"] = bool(EMAIL_CODE.search(evidence["text"])) and not evidence["confirmed"]
         try:
             evidence["form_still_open"] = self.submit_button() is not None  # the site refused it (a required field, say)
         except Exception:

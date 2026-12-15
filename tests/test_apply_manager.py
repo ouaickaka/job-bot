@@ -466,3 +466,11 @@ def test_auto_leaves_out_jobs_in_other_countries_and_jobs_already_applied(store,
     assert not apply_manager._suits_location(replace(job, location="Remote, France; Remote, Germany"))
     assert apply_manager._suits_location(replace(job, location="London, England"))
     assert [j.key for j in apply_manager.auto_candidates(store)] == [job.key]
+
+
+def test_a_site_waiting_for_an_emailed_code_is_not_recorded_as_applied(store, monkeypatch, cv, sleeps):
+    routes(monkeypatch, FakeRoute(questions=FORM, evidence={"confirmed": False, "email_code": True}))
+    add_job(store, "24")
+    (run,) = run_submit(store, FakeModel(), sleeps, ("reed", "24"))
+    assert run.status == "failed" and "security code" in run.error
+    assert not store.job_is_applied(("reed", "24"))

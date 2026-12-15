@@ -1,15 +1,32 @@
-@page { size: A4; margin: 15mm 17mm 14mm 17mm; }
-html { -webkit-font-smoothing: antialiased; } * { font-variant-ligatures: none; font-feature-settings: "liga" 0, "clig" 0, "dlig" 0; }
-body { font-family: "Helvetica Neue", Helvetica, Arial, "Liberation Sans", sans-serif; font-size: 9.8pt; line-height: 1.42; color: #222; margin: 0; }
-h1 { font-size: 22pt; font-weight: 700; letter-spacing: -0.01em; margin: 0 0 3pt; color: #111; }
-h1 + p { font-size: 11pt; margin: 0 0 3pt; color: #111; }
-h1 + p + p { font-size: 9.4pt; color: #555; margin: 0 0 4pt; }
-h2 { font-size: 11pt; font-weight: 700; color: #111; margin: 13pt 0 5pt; padding-bottom: 3pt; border-bottom: 0.75pt solid #cfcfcf; }
-h3 { font-size: 10.2pt; font-weight: 700; color: #111; margin: 9pt 0 0; }
-h3 + p { color: #555; margin: 1pt 0 3pt; font-size: 9.4pt; }
-p { margin: 0 0 4pt; }
-ul { margin: 0 0 3pt; padding-left: 12pt; }
-li { margin: 0 0 2.4pt; padding-left: 1pt; }
-li::marker { color: #888; }
-strong { font-weight: 700; color: #111; }
-a { color: inherit; text-decoration: none; }
+@page { size: A4; margin: 10mm 14mm 10mm; }
+html, body { margin: 0; padding: 0; }
+body {
+  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  font-size: 9.2pt; line-height: 1.24; color: #1d1d1f; max-width: none;
+  -webkit-font-smoothing: antialiased;
+}
+h1 {
+  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  font-size: 27pt; font-weight: 700; letter-spacing: -0.025em; color: #111111; margin: 0 0 1.3mm;
+}
+h1 + p {
+  font-size: 11.4pt; font-weight: 500; letter-spacing: -0.01em; color: #111111; margin: 0 0 1.6mm;
+}
+h1 + p + p {
+  font-family: "Menlo", "SF Mono", monospace;
+  font-size: 8.2pt; color: #545458; margin: 0 0 0.5mm; letter-spacing: 0.005em;
+}
+h2 {
+  font-size: 9pt; font-weight: 600; text-transform: uppercase; letter-spacing: 0.14em;
+  color: #545458; border-bottom: 0.5pt solid #d2d2d7; padding-bottom: 1.3mm; margin: 4mm 0 1.2mm;
+}
+h3 { font-size: 11pt; font-weight: 600; letter-spacing: -0.005em; color: #111111; margin: 2.8mm 0 0.5mm; }
+h3 + p { font-size: 8.9pt; color: #545458; margin: 0 0 0.9mm; }
+h3 + p + p { font-size: 9.4pt; color: #1d1d1f; margin: 0.4mm 0 1.2mm; }
+p { margin: 1.4mm 0; }
+strong { font-weight: 600; color: #111111; }
+ul { margin: 0.8mm 0 1.4mm; padding-left: 4.2mm; }
+li { margin: 0.35mm 0; padding-left: 0.4mm; }
+li::marker { color: #6e6e73; }
+em { font-style: italic; color: #545458; }
+a { color: #0066cc; text-decoration: none; }

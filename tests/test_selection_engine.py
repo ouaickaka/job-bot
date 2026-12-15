@@ -53,7 +53,7 @@ def test_draws_are_deterministic_for_a_given_day():
     first = se.draw(candidates, [], {}, "2026-05-10")
     second = se.draw(candidates, [], {}, "2026-05-10")
     assert [p.job.ext_id for p in first] == [p.job.ext_id for p in second]
-    assert len(first) == se.DAILY_TOTAL
+    assert len(first) == min(len(candidates), se.DAILY_TOTAL)
 
 
 def test_the_same_role_is_picked_once():

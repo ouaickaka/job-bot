@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from jobbot.contracts import Assessment, Match, Screening
+from jobbot.engines import selection_engine
 from jobbot.managers import search_manager
 from jobbot.resource_access.job_store import JobStore
 from tests.conftest import NOW, posting
@@ -20,7 +21,8 @@ def add_candidate(store: JobStore, index: int) -> None:
     store.save_match(row.key, Match(base_score=60, tailored_score=80, added_terms=[], gaps=[], required=[], nice=[], pdf_path=None))
 
 
-def test_a_rerun_returns_the_day_plan_and_adds_no_picks(store: JobStore, data_dir: Path):
+def test_a_rerun_returns_the_day_plan_and_adds_no_picks(store: JobStore, data_dir: Path, monkeypatch):
+    monkeypatch.setattr(selection_engine, "DAILY_TOTAL", 5)
     for index in range(7):
         add_candidate(store, index)
     first = search_manager.pick(DAY, store=store)
