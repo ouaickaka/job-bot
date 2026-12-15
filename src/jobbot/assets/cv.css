@@ -1,8 +1,8 @@
-@page { size: A4; margin: 10mm 14mm 10mm; }
+@page { size: A4; margin: 9mm 14mm 9mm; }
 html, body { margin: 0; padding: 0; }
 body {
   font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
-  font-size: 9.2pt; line-height: 1.24; color: #1d1d1f; max-width: none;
+  font-size: 9.1pt; line-height: 1.22; color: #1d1d1f; max-width: none;
   -webkit-font-smoothing: antialiased;
 }
 h1 {
@@ -18,7 +18,7 @@ h1 + p + p {
 }
 h2 {
   font-size: 9pt; font-weight: 600; text-transform: uppercase; letter-spacing: 0.14em;
-  color: #545458; border-bottom: 0.5pt solid #d2d2d7; padding-bottom: 1.3mm; margin: 4mm 0 1.2mm;
+  color: #545458; border-bottom: 0.5pt solid #d2d2d7; padding-bottom: 1.3mm; margin: 3.6mm 0 1.1mm;
 }
 h3 { font-size: 11pt; font-weight: 600; letter-spacing: -0.005em; color: #111111; margin: 2.8mm 0 0.5mm; }
 h3 + p { font-size: 8.9pt; color: #545458; margin: 0 0 0.9mm; }
