@@ -202,3 +202,7 @@ in-process: a 2025-11-25 client for the handshake paths and a 2026-07-28 client 
 - Tasks that survive a restart (runs live in memory for one hour).
 - LinkedIn Easy Apply questions on steps after the first: the apply manager reads questions once, so a later-step question is
   answered only when the run already has its answer (see docs/architecture.md). Greenhouse's public boards API is not used.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
