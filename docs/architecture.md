@@ -12,7 +12,7 @@ Managers        managers/search_manager.py  ·  tracking_manager.py  ·  query_m
    │  call engines and resource access; never each other
 Engines         engines/filtering · screening · matching · selection · reply · search · disclosure · answer_prompt · application
    │  pure: no I/O
-ResourceAccess  resource_access/postings_access (+ postings/*) · advert · decision · mailbox · attachment
+ResourceAccess  resource_access/postings_access (+ postings/*) · advert · apply_links · decision · mailbox · attachment
                 · document · report · problem · raw_store (bronze) · identity + job_store (silver, gold) · application (route registry, per-job files; browser routes in applications/)
    │
 Utilities       utilities/config · http (incl. the network policy) · logging    (usable by every layer)
@@ -33,6 +33,7 @@ managers may read bronze but never write it, and that only `resource_access/appl
 | Which apply URLs the apply step can route (ATS hosts); reading UK places and closed remote offers from free text | `resource_access/ats_links.py`, `resource_access/location_text.py` | those files |
 | LinkedIn public search markup, rate limits | `postings/linkedin_public.py`, `advert_access._linkedin` | those two files |
 | Full advert fetching per site | `resource_access/advert_access.py` | one file |
+| Aggregator links (Adzuna, Jooble) to the employer's apply address: which links, redirect rules, bot-check detection, pacing | `resource_access/apply_links.py`, stored in `job_sources.apply_url` | that file and `config`-free constants in it |
 | AI provider, model, data-handling policy (decisions and the apply writer) | `resource_access/decision_access.py` | one file |
 | Screening questions, score formula, status thresholds | `engines/screening_engine.py` | one file |
 | Filtering rules and scoring weights | `engines/filtering_engine.py` | one file |
@@ -192,6 +193,12 @@ for each job: `application_access.select_route` (none means `manual`), the route
   `report_access.write_shortlist`
 - `search_manager.screen` → `advert_access.fetch_adverts` (recorded) → `decision_access.decide_many` (cache first) →
   `screening_engine.combine` → `job_store.save_screening` → `report_access.write_screened`
+- `search_manager.resolve_links` → `job_store.links_to_resolve` (screened, shortlisted jobs whose primary posting is Adzuna or
+  Jooble) → `apply_links.resolve` (follows the aggregator's apply link and its redirects, paced per aggregator, recorded in
+  bronze as kind `apply_link`) → `job_store.set_apply_resolution` (`job_sources.apply_url`, `apply_status`, `apply_checked`).
+  `application_access.select_route` and the routes read `StoredJob.route_url` (the resolved address, else `url`). A bot check
+  (AWS WAF, Cloudflare, CAPTCHA) ends the attempt as `blocked`; it is never worked around and is tried again after 7 days.
+  `resolved` and `gone` are final. `rebuild` replays the recorded attempts.
 - `search_manager.tailor` → `matching_engine` (extract, analyse, fact-check batch, tailor, page fit) →
   `document_access.render_pdf` → `job_store.save_match` → `report_access.write_ats`
 - `search_manager.pick` → `selection_engine.eligible` and `draw` → `job_store.insert_picks` → `report_access.write_today`

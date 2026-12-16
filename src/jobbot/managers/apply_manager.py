@@ -84,7 +84,7 @@ def _jitter() -> float:
 
 
 def _route_name(job: StoredJob) -> str:
-    adapter = application_access.select_route(job.url, job.apply_type)
+    adapter = application_access.select_route(job.route_url, job.apply_type)
     return adapter.name if adapter is not None else "manual"
 
 
@@ -247,7 +247,7 @@ def _run_one(
 ) -> ApplicationRun:
     """One job through one route. Always ends with a recorded run. Only mode SUBMIT can reach a submit click."""
     key = job.key
-    adapter = application_access.select_route(job.url, job.apply_type)
+    adapter = application_access.select_route(job.route_url, job.apply_type)
     if adapter is None:
         run = ApplicationRun(key, "manual", "manual", error="no route for this advert: apply by hand")
         _keep(ctx, run, job, mode)
@@ -516,7 +516,7 @@ def check_url(
         url=url,
         apply_type="linkedin_easy_apply" if "linkedin.com/jobs/view/" in url else "external",
     )
-    adapter = application_access.select_route(job.url, job.apply_type)
+    adapter = application_access.select_route(job.route_url, job.apply_type)
     if adapter is None:
         return RouteCheck(
             "manual", f"url:{job.ext_id}", 0, 0, 0, "-", "FAIL", "no route takes this address: it would be applied to by hand"

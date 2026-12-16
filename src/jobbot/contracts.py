@@ -100,10 +100,30 @@ class StoredJob:
     salary_lo: float | None = None
     salary_hi: float | None = None
     first_seen: str | None = None
+    apply_url: str | None = None  # the employer's own apply address, resolved from an aggregator link (silver)
+    apply_status: str = ""  # outcome of the last resolution attempt (see LinkResolution), '' when never tried
+    apply_checked: str | None = None  # when that attempt was made (ISO time)
 
     @property
     def key(self) -> tuple[str, str]:
         return (self.source, self.ext_id)
+
+    @property
+    def route_url(self) -> str | None:
+        """The address a route is chosen from and opened at: the resolved apply address when there is one, else `url`."""
+        return self.apply_url or self.url
+
+
+@dataclass
+class LinkResolution:
+    """What following an aggregator link found. `status` is one of:
+    resolved (url is the address the link led to), blocked (a bot challenge or CAPTCHA answered), gone (the advert is
+    withdrawn), no_link (the page showed no apply link), error (the network failed). Only resolved carries a url."""
+
+    status: str
+    url: str | None = None
+    chain: list[str] = field(default_factory=list)  # the addresses visited, in order, for the record
+    note: str = ""
 
 
 @dataclass

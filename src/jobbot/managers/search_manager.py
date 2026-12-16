@@ -6,13 +6,22 @@ calls another manager; sequencing across use cases is the client's job.
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from jobbot.contracts import JobBotError, Match, OfflineError, Pick, StoredJob, TailoredCv, is_applied
 from jobbot.engines import filtering_engine, matching_engine, screening_engine, selection_engine
-from jobbot.resource_access import advert_access, decision_access, document_access, job_store, postings_access, report_access
+from jobbot.resource_access import (
+    advert_access,
+    apply_links,
+    decision_access,
+    document_access,
+    job_store,
+    postings_access,
+    report_access,
+)
 from jobbot.resource_access.document_access import RenderError
 from jobbot.utilities import config, http
 
@@ -21,6 +30,8 @@ FACT_CHECK_COST = 0.00002  # USD per fact-check call: the planning estimate the 
 JEV_COST_PER_JOB = FACT_CHECK_COST  # USD per screened job at the same planning figure (screening is one Jev call per job)
 SCREEN_LIMIT = 400  # the default of screen(); a search screens at most this many jobs
 CV_PAGE_LIMIT = 2
+RESOLVE_LIMIT = 100  # the default of resolve_links(): jobs followed per run
+RESOLVE_RETRY_DAYS = 7  # a blocked, link-less or failed attempt is tried again after this long
 
 
 def source_names() -> list[str]:
@@ -139,6 +150,48 @@ def screen(
     screened = db.screened_shortlist()
     reports.write_screened(screening_engine.dedupe_screened(screened), total_screened=len(screened))
     return saved
+
+
+def resolve_links(
+    limit: int = RESOLVE_LIMIT,
+    *,
+    store: job_store.JobStore | None = None,
+    links=apply_links,
+    now: datetime | None = None,
+) -> dict[str, int]:
+    """Find the employer's apply address for screened, shortlisted jobs that came from an aggregator (Adzuna, Jooble).
+
+    Only those jobs are followed, never every posting. The outcome is stored on the posting (apply_url when it resolved,
+    always apply_status and apply_checked), so a job is not asked again: resolved and gone are final, blocked, no_link and
+    error are tried again after RESOLVE_RETRY_DAYS. Returns how many jobs ended in each status.
+    """
+    now = now or datetime.now(UTC)
+    db = _store(store)
+    rows = db.links_to_resolve(tuple(links.AGGREGATORS), (now - timedelta(days=RESOLVE_RETRY_DAYS)).isoformat(), limit)
+    if not rows:
+        return {}
+
+    async def follow(gateway: http.Gateway):
+        async def one(job: StoredJob):
+            try:
+                return await links.resolve(gateway, job, now)
+            except Exception as exc:  # an offline run or one failed job must not stop the others
+                return exc
+
+        return await asyncio.gather(*(one(job) for job in rows))
+
+    outcomes = http.run(follow)
+    counts: dict[str, int] = {}
+    with db.transaction():
+        for job, result in zip(rows, outcomes, strict=True):
+            if isinstance(result, BaseException):
+                if not isinstance(result, OfflineError):
+                    log.warning("apply link %s/%s not followed: %s", job.source, job.ext_id, str(result)[:120])
+                continue
+            db.set_apply_resolution(job.key, result.url, result.status, now.isoformat())
+            counts[result.status] = counts.get(result.status, 0) + 1
+    log.info("apply links: %s", ", ".join(f"{n} {status}" for status, n in sorted(counts.items())) or "none followed")
+    return counts
 
 
 def tailor(

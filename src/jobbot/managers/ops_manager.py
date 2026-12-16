@@ -14,7 +14,7 @@ from typing import Any
 
 from jobbot.contracts import Assessment, JobBotError, Match, Posting, Reply, Screening, StoredAttachment
 from jobbot.engines import disclosure_engine, filtering_engine, reply_engine
-from jobbot.resource_access import advert_access, job_store, postings_access, problem_access, raw_store, report_access
+from jobbot.resource_access import advert_access, apply_links, job_store, postings_access, problem_access, raw_store, report_access
 from jobbot.utilities import config
 
 log = logging.getLogger(__name__)
@@ -46,6 +46,7 @@ def replay_silver(*, store: job_store.JobStore | None = None) -> dict[str, int]:
     db = _store(store)
     postings = 0
     adverts = 0
+    links = 0
     with db.transaction():
         for record in raw_store.records("posting"):
             found = postings_access.parse_recorded(record.source, raw_store.read(record), record.query, record.status, record.fetched_at)
@@ -68,8 +69,15 @@ def replay_silver(*, store: job_store.JobStore | None = None) -> dict[str, int]:
             if advert.apply_type is not None:
                 db.set_apply_link(key, advert.url, advert.apply_type)
             adverts += 1
-    log.info("silver from bronze: %d postings, %d adverts replayed", postings, adverts)
-    return {"postings": postings, "adverts": adverts}
+        for record in raw_store.records(apply_links.KIND):  # in replay order, so the newest attempt is the one that stays
+            key = (record.source, str(record.query.get("ext_id", "")))
+            if db.find_posting(key) is None:
+                continue
+            found = apply_links.parse_recorded(raw_store.read(record))
+            db.set_apply_resolution(key, found.url, found.status, record.fetched_at.isoformat())
+            links += 1
+    log.info("silver from bronze: %d postings, %d adverts, %d apply links replayed", postings, adverts, links)
+    return {"postings": postings, "adverts": adverts, "apply_links": links}
 
 
 # --- legacy migration -------------------------------------------------------------

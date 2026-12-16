@@ -78,12 +78,20 @@ SCHEMA = (
         planned_on text primary key, created_at text, exploit_candidates int, explore_candidates int)""",
 )
 # Columns added after a warehouse was first created. CREATE TABLE above has them for new files; this adds them to old ones.
-ADDED_COLUMNS = (("applications", "route", "text"), ("applications", "evidence", "text"))
+ADDED_COLUMNS = (
+    ("applications", "route", "text"),
+    ("applications", "evidence", "text"),
+    # Silver: the employer's apply address found by following an aggregator link, and the outcome of that attempt.
+    ("job_sources", "apply_url", "text"),
+    ("job_sources", "apply_status", "text"),
+    ("job_sources", "apply_checked", "text"),
+)
 
 # One job = its primary posting plus that posting's gold. Column aliases match contracts.StoredJob.
 _JOB_COLUMNS = """j.job_id, p.source, p.ext_id, p.title, p.company, p.location, p.url, p.apply_type, p.salary_lo,
     p.salary_hi, p.salary_text, p.posted, p.description, p.spec_text, p.filter_score as score, p.filter_status,
-    p.status, p.first_seen, s.final_score, s.location_ok as jev_location, s.seniority as jev_seniority,
+    p.status, p.first_seen, p.apply_url, p.apply_status,
+    p.apply_checked, s.final_score, s.location_ok as jev_location, s.seniority as jev_seniority,
     s.fit as jev_fit, s.red_flag as jev_redflag, s.screened_at, m.base_score as ats_score,
     m.tailored_score as ats_score_tailored, m.added_terms as ats_missing_true, m.gaps as ats_gaps,
     m.pdf_path as tailored_cv, m.matched_at as ats_at"""  # fmt: skip
@@ -164,6 +172,9 @@ def _stored_job(row: sqlite3.Row) -> StoredJob:
         salary_lo=row["salary_lo"],
         salary_hi=row["salary_hi"],
         first_seen=row["first_seen"],
+        apply_url=row["apply_url"],
+        apply_status=row["apply_status"] or "",
+        apply_checked=row["apply_checked"],
     )
 
 
@@ -185,6 +196,9 @@ def _posting_job(row: sqlite3.Row) -> StoredJob:
         salary_lo=row["salary_lo"],
         salary_hi=row["salary_hi"],
         first_seen=row["first_seen"],
+        apply_url=row["apply_url"],
+        apply_status=row["apply_status"] or "",
+        apply_checked=row["apply_checked"],
     )
 
 
@@ -421,6 +435,27 @@ class JobStore:
 
     def set_apply_link(self, key: tuple[str, str], url: str | None, apply_type: str) -> None:
         self._conn.execute("update job_sources set url=?, apply_type=? where source=? and ext_id=?", (url, apply_type, *key))
+
+    def set_apply_resolution(self, key: tuple[str, str], url: str | None, status: str, checked_at: str) -> None:
+        """Record the outcome of following this posting's aggregator link. `url` is kept only when the link resolved."""
+        self._conn.execute(
+            "update job_sources set apply_url=?, apply_status=?, apply_checked=? where source=? and ext_id=?",
+            (url if status == "resolved" else None, status, checked_at, *key),
+        )
+
+    def links_to_resolve(self, sources: tuple[str, ...], retry_before: str, limit: int) -> list[StoredJob]:
+        """Screened, shortlisted jobs whose primary posting is on one of `sources` (aggregators) and whose apply address is
+        unknown: never tried, or tried before `retry_before` with an outcome worth another try (blocked, no_link, error).
+        Best score first."""
+        marks = ",".join("?" for _ in sources)
+        rows = self._conn.execute(
+            f"""{_JOB_SELECT} where p.status='shortlist' and s.screened_at is not null and p.source in ({marks})
+                and (p.apply_checked is null
+                     or (p.apply_status in ('blocked','no_link','error') and p.apply_checked < ?))
+                order by s.final_score desc limit ?""",
+            (*sources, retry_before, limit),
+        )
+        return [_stored_job(r) for r in rows]
 
     def set_job_spec(self, key: tuple[str, str], text: str) -> None:
         self._conn.execute("update job_sources set spec_text=? where source=? and ext_id=?", (text, *key))

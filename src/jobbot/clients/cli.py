@@ -30,6 +30,9 @@ def build_parser() -> argparse.ArgumentParser:
     screen = commands.add_parser("screen", help="Jev screening of shortlisted jobs")
     screen.add_argument("--limit", type=int, default=400, help="most jobs to screen this run (default 400)")
 
+    resolve = commands.add_parser("resolve", help="find the employer's apply address for shortlisted Adzuna and Jooble jobs")
+    resolve.add_argument("--limit", type=int, default=search_manager.RESOLVE_LIMIT, help="most jobs to follow this run (default 100)")
+
     ats = commands.add_parser("ats", help="ATS match and truthful CV tailoring")
     ats.add_argument("--limit", type=int, default=1000, help="most jobs to tailor this run (default 1000)")
 
@@ -98,6 +101,8 @@ def _dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         search_manager.discover(_sources(parser, args.only), args.rescore)
     elif args.command == "screen":
         search_manager.screen(args.limit)
+    elif args.command == "resolve":
+        search_manager.resolve_links(args.limit)
     elif args.command == "ats":
         search_manager.tailor(args.limit)
     elif args.command == "pick":

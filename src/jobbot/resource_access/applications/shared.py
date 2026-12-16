@@ -771,7 +771,7 @@ class FormRoute:
     def open(self, job: StoredJob) -> None:
         self.session = Session(self.name, persistent=self.persistent)  # headless: only the sign-in step shows a window
         self.session.start()
-        self.navigate(job.url or "")
+        self.navigate(job.route_url or "")
 
     def navigate(self, url: str) -> None:
         """Go to the form. Routes override this to add the URL suffix or the click that opens the form."""

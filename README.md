@@ -41,6 +41,7 @@ and `utilities/config.py`.
 |---|---|
 | `jobbot discover [--only adzuna,reed] [--rescore]` | fetch postings, filter, write the shortlist |
 | `jobbot screen [--limit 400]` | fetch full adverts, Jev screening |
+| `jobbot resolve [--limit 100]` | follow shortlisted Adzuna and Jooble links to the employer's apply address (also a step of `daily`) |
 | `jobbot ats [--limit 1000]` | match to the CV, fact-check added terms, render PDFs |
 | `jobbot pick [--date YYYY-MM-DD]` | choose today's applications |
 | `jobbot replies [--days 14] [--dry]` | read job mail (read-only) and classify it |
