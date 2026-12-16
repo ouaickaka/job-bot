@@ -375,7 +375,7 @@ _ELSEWHERE = re.compile(
     r"singapore|toronto|new york|san francisco|berlin|paris|amsterdam)\b",
     re.IGNORECASE,
 )
-AUTO_MAX_TRIES = 20  # forms opened in one auto run at most, so a day of hard forms cannot run for hours
+AUTO_MAX_TRIES = 45  # forms opened in one auto run at most, so a day of hard forms cannot run for hours
 
 
 def _suits_location(job: StoredJob) -> bool:
@@ -411,8 +411,10 @@ def auto(
     clock: Clock = datetime.now,
     sleep: Callable[[float], None] = time.sleep,
     jitter: Callable[[], float] = _jitter,
+    max_sent: int | None = None,
 ) -> list[ApplicationRun]:
-    """Apply, unattended, to the best jobs a route can take until today's cap is reached. Each job is filled and sent only
+    """Apply, unattended, to the best jobs a route can take until today's cap is reached (or max_sent sent this run, so a
+    day's sending can be split across runs). Each job is filled and sent only
     when every required answer is in (the same gates as submit); the rest are recorded and skipped."""
     db = _store(store)
     ctx = _Context(db, _models(decisions), clock, clock().date().isoformat())
@@ -425,7 +427,7 @@ def auto(
             sleep(jitter())
 
     for job in auto_candidates(db)[:AUTO_MAX_TRIES]:
-        if len(applied_today) >= selection_engine.DAILY_TOTAL:
+        if len(applied_today) >= selection_engine.DAILY_TOTAL or (max_sent is not None and sent[0] >= max_sent):
             break
         run = _run_one(job, mode=SUBMIT, ctx=ctx, applied_today=applied_today, pace=pace)
         if run.status == "submitted":

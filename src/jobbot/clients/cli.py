@@ -63,6 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
     apply.add_argument("--job", metavar="ID", help="one job, as source:ext_id (default: today's picks)")
     apply.add_argument("--check-routes", action="store_true", help="one dry run per route on one shortlisted job: PASS or FAIL per route")
     apply.add_argument("--auto", action="store_true", help="apply unattended to the best route-able jobs until today's cap")
+    apply.add_argument("--max", type=int, default=None, metavar="N", help="with --auto: send at most N this run")
     apply.add_argument("--url", metavar="URL", help="one dry run on any live advert, by its address (never submits)")
     apply.add_argument("--login", metavar="ROUTE", help="run a route's login step, for routes that keep a session")
 
@@ -127,7 +128,7 @@ def _apply(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     if args.auto and (args.url or args.login or args.check_routes or args.submit or args.dry_run or args.job or args.route):
         parser.error("--auto runs on its own")
     if args.auto:
-        runs = apply_manager.auto()
+        runs = apply_manager.auto(max_sent=args.max)
         _print_runs(runs)
         return 1 if any(run.status == "failed" and "Error" in (run.error or "") for run in runs) else 0
     if args.url and (args.login or args.check_routes or args.submit or args.job or args.route):

@@ -457,6 +457,15 @@ def test_auto_sends_route_able_jobs_until_the_daily_cap_and_skips_ones_that_need
     assert len(store.applications_applied_on(TODAY)) == 2
 
 
+def test_auto_max_sent_stops_the_run_early_so_the_day_can_be_split(store, monkeypatch, cv, sleeps):
+    fake = routes(monkeypatch, FakeRoute(questions=FORM))[0]
+    for ext in ("41", "42", "43"):
+        add_job(store, ext)
+    monkeypatch.setattr(selection_engine, "DAILY_TOTAL", 3)
+    runs = apply_manager.auto(store=store, decisions=FakeModel(), clock=CLOCK, sleep=sleeps.append, jitter=lambda: 1.0, max_sent=1)
+    assert [run.status for run in runs] == ["submitted"] and fake.submitted == 1
+
+
 def test_auto_leaves_out_jobs_in_other_countries_and_jobs_already_applied(store, monkeypatch):
     routes(monkeypatch, FakeRoute(questions=FORM))
     job = add_job(store, "41")
