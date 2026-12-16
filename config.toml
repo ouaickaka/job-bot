@@ -16,7 +16,7 @@ slugs = [
 
 [search]
 # Enabled job sources (adapter names in src/jobbot/resource_access/postings/).
-sources = ["adzuna", "reed", "jooble", "ats", "linkedin"]
+sources = ["adzuna", "reed", "jooble", "ats", "linkedin", "hn", "yc"]
 keywords = [
     "AI Engineer", "Lead AI Engineer", "Senior AI Engineer", "AI Lead", "Head of AI", "Agentic", "LLM Engineer",
     "AI Solutions Engineer", "Forward Deployed Engineer", "AI Automation", "AI Architect",

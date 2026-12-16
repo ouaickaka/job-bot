@@ -90,6 +90,10 @@ payload, gzip, content addressed, with `bronze/manifest.db`), `shortlist.md`, `s
   screening) and a chat completion per open question. Submissions are capped at 5 a day and 8 through LinkedIn
   (`config.toml [apply]`), with a random 30 to 120 s pause between two submissions.
 - Adzuna, Reed and the company boards have no per-call cost on the keys used here.
+- `hn` (Hacker News "Who is hiring?" through the public Algolia HN API) and `yc` (public ycombinator.com job pages) need no key.
+  They send an honest User-Agent, make one request at a time (1 to 1.5 s apart) and use about 3 and 3 + up to 60 calls a run.
+  An apply link on Greenhouse, Lever, Ashby, Workable or SmartRecruiters becomes the job's url, so the apply routes can use it.
+  YC's own apply button needs a YC sign-in, which the bot never uses: those jobs are applied to by hand.
 
 ## Safety rules
 

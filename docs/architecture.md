@@ -29,7 +29,8 @@ managers may read bronze but never write it, and that only `resource_access/appl
 
 | What changes, and why | Encapsulated by | Change touches |
 |---|---|---|
-| Job sources and their APIs (Adzuna, Reed, Jooble, Greenhouse/Lever/Ashby) | `resource_access/postings/*.py`, `postings_access.fetch_postings` | one adapter file and `config.toml` (its `parse_recorded` must replay what its `fetch` records) |
+| Job sources and their APIs (Adzuna, Reed, Jooble, Greenhouse/Lever/Ashby, HN "Who is hiring?", YC jobs) | `resource_access/postings/*.py`, `postings_access.fetch_postings` | one adapter file and `config.toml` (its `parse_recorded` must replay what its `fetch` records) |
+| Which apply URLs the apply step can route (ATS hosts); reading UK places and closed remote offers from free text | `resource_access/ats_links.py`, `resource_access/location_text.py` | those files |
 | LinkedIn public search markup, rate limits | `postings/linkedin_public.py`, `advert_access._linkedin` | those two files |
 | Full advert fetching per site | `resource_access/advert_access.py` | one file |
 | AI provider, model, data-handling policy (decisions and the apply writer) | `resource_access/decision_access.py` | one file |
