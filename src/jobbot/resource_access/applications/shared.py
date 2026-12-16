@@ -101,6 +101,8 @@ READ_FIELDS = r"""(root) => {
     if (!group) return '';
     return group.tagName === 'LEGEND' ? textOf(group) : (labelledBy(group) || clean(group.getAttribute('aria-label')));
   };
+  // The box that holds one question's choices: its legend or radiogroup, else the plain fieldset around them.
+  const choiceBox = (el) => (el.type === 'radio' || el.type === 'checkbox') ? (groupNode(el) || el.closest('fieldset')) : null;
   // A question label that sits beside the field rather than on it (a div above the options, say). The nearest label that
   // comes before the field, in the nearest container that has one.
   // A choice (radio or checkbox) sits deeper, inside its own label and list (Lever: label > li > ul > div), so it looks further up.
@@ -133,8 +135,19 @@ READ_FIELDS = r"""(root) => {
     if (!box || box.querySelectorAll(FIELD).length !== 1) return false;
     return Array.from(box.querySelectorAll(MARK)).some((node) => !node.contains(el));
   };
+  // A group of choices whose question is a plain text node drawn above it (LinkedIn: a <p> before the fieldset, with no
+  // <legend>): the nearest earlier sibling of the group, or of the box around it, that holds no field of its own.
+  const questionAbove = (el) => {
+    let box = choiceBox(el);
+    if (!box || box.tagName === 'LEGEND') return null;
+    for (let depth = 0; box && depth < 2; depth += 1, box = box.parentElement) {
+      const before = box.previousElementSibling;
+      if (before && !before.matches(FIELD) && !before.querySelector(FIELD) && textOf(before)) return before;
+    }
+    return null;
+  };
   const requiredMarked = (el, nearby) => {
-    const nodes = [...Array.from(el.labels || []), ...labelledNodes(el), nearby, groupNode(el)];
+    const nodes = [...Array.from(el.labels || []), ...labelledNodes(el), nearby, groupNode(el), questionAbove(el)];
     return nodes.some(hasMark) || siblingMark(el);
   };
   // A selector that finds this field and no other, captured now. Positions drift when a page re-renders, so the apply
@@ -178,6 +191,15 @@ READ_FIELDS = r"""(root) => {
     }
     return best;
   };
+  // Checkboxes with no name and no label of their own, each followed by its text (LinkedIn): the ones inside one box are one
+  // question. The box carries a marker for this read, so group_controls can put them together.
+  const groupKey = (el, type, own) => {
+    if (type !== 'checkbox' || el.getAttribute('name') || own) return '';
+    const box = choiceBox(el);
+    if (!box) return '';
+    if (!box.getAttribute('data-jobbot-group')) box.setAttribute('data-jobbot-group', token + '-g' + out.length);
+    return box.getAttribute('data-jobbot-group');
+  };
   const skip = new Set(['hidden', 'submit', 'button', 'reset', 'image']);
   const out = [];
   Array.from(scope.querySelectorAll(FIELD)).forEach((el, i) => {
@@ -192,7 +214,8 @@ READ_FIELDS = r"""(root) => {
     const drawn = (node) => node.getClientRects().length > 0;
     if (!drawn(el) && !(type === 'file' && el.parentElement && drawn(el.parentElement))) return;
     const own = ownLabel(el);
-    const group = groupOf(el);
+    const above = questionAbove(el);
+    const group = groupOf(el) || textOf(above);
     const nearby = nearbyNode(el);
     const nearbyText = textOf(nearby);
     let filled;
@@ -204,6 +227,7 @@ READ_FIELDS = r"""(root) => {
       i, tag, type, role: el.getAttribute('role') || (el.getAttribute('aria-autocomplete') ? 'combobox' : ''),
       name: el.getAttribute('name') || '', id: el.id || '',
       value: el.value || '', label: own, shown: shownText(el, type), group, nearby: nearbyText, filled, sel: handleOf(el, tag, type, i),
+      gkey: groupKey(el, type, own),
       required: el.required || el.getAttribute('aria-required') === 'true' || comboRequired(el) || requiredMarked(el, nearby)
         || /[*\u2731]/.test([own, group, nearbyText].join(' ')),
       options: tag === 'select' ? Array.from(el.options).filter((o) => o.value !== '' && !o.disabled).map((o) => clean(o.textContent)) : [],
@@ -502,6 +526,8 @@ def group_controls(fields: list[dict[str, Any]]) -> list[Control]:
     for field in fields:
         if field["type"] in ("radio", "checkbox") and field["name"]:
             key = f"{field['type']}:{field['name']}"
+        elif field["type"] == "checkbox" and field.get("gkey"):
+            key = f"checkbox:box:{field['gkey']}"
         else:
             key = f"field:{field['i']}"
         groups.setdefault(key, []).append(field)

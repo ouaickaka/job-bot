@@ -244,3 +244,71 @@ def test_a_linkedin_style_choice_takes_its_options_from_the_text_beside_each_inp
     (question,) = Form().read(page.locator("form"))
     assert question.options == ["Yes", "No"]
     assert question.label == question_text
+
+
+# --- LinkedIn Easy Apply markup: the question is a <p> above the choices, the choices have no usable label or name ---------
+
+
+def _choice(kind: str, ident: str, text: str, *, name: str = "", aria: str = "") -> str:
+    attrs = f' name="{name}"' if name else ""
+    attrs += f' aria-label="{aria}"' if aria else ""
+    return f'<div><div><div><input id="{ident}" type="{kind}"{attrs}><label for="{ident}"></label></div><p>{text}</p></div></div>'
+
+
+def test_a_radio_group_whose_question_is_a_paragraph_above_it_is_required_when_that_text_has_a_star(page):
+    question = "Are you comfortable working in an onsite setting?"
+    html = (
+        f"<div><p>{question}*</p>"
+        f'<fieldset role="radiogroup">{_choice("radio", "_r_a_", "Yes", name="radio-group-1", aria=question)}'
+        f"{_choice('radio', '_r_b_', 'No', name='radio-group-1', aria=question)}</fieldset></div>"
+    )
+    _, questions = _read(page, html)
+    (found,) = questions.values()
+    assert found.label == question and found.kind == "radio" and found.options == ["Yes", "No"]
+    assert found.required is True
+
+
+def test_the_same_group_without_a_star_stays_optional(page):
+    question = "Open to travel"
+    html = (
+        f"<div><p>{question}</p>"
+        f'<fieldset role="radiogroup">{_choice("radio", "_r_a_", "Yes", name="g", aria=question)}'
+        f"{_choice('radio', '_r_b_', 'No', name='g', aria=question)}</fieldset></div>"
+    )
+    _, questions = _read(page, html)
+    (found,) = questions.values()
+    assert found.required is False
+
+
+def _checkbox_group(question: str, texts: list[str], start: int = 1) -> str:
+    boxes = "".join(_choice("checkbox", f"_r_{start + number}_", text) for number, text in enumerate(texts))
+    return f"<div><p>{question}</p><fieldset>{boxes}</fieldset></div>"
+
+
+def test_checkboxes_with_no_name_and_no_label_are_one_question_whose_options_are_the_texts_beside_them(page):
+    html = _checkbox_group("What is your primary work location?*", ["USA", "United Kingdom", "Serbia"])
+    form, questions = _read(page, html)
+    (found,) = questions.values()
+    assert found.label == "What is your primary work location?"
+    assert found.kind == "checkbox" and found.options == ["USA", "United Kingdom", "Serbia"] and found.required is True
+
+    assert form.fill([Answer(found.id, "United Kingdom", "bank", 1.0)], None) == []
+    assert [page.locator(f"#_r_{n}_").is_checked() for n in (1, 2, 3)] == [False, True, False]
+
+
+def test_two_checkbox_groups_on_one_step_stay_two_questions(page):
+    html = _checkbox_group("Where do you work?*", ["UK", "USA"]) + _checkbox_group("Tools you use", ["Python", "Excel"], start=10)
+    _, questions = _read(page, html)
+    assert [(q.label, q.options, q.required) for q in questions.values()] == [
+        ("Where do you work?", ["UK", "USA"], True),
+        ("Tools you use", ["Python", "Excel"], False),
+    ]
+
+
+def test_labelled_checkboxes_in_one_fieldset_are_not_merged_into_one_question(page):
+    html = (
+        '<fieldset><label for="c1">I agree to the privacy notice *</label><input id="c1" type="checkbox">'
+        '<label for="c2">Send me job alerts</label><input id="c2" type="checkbox"></fieldset>'
+    )
+    _, questions = _read(page, html)
+    assert {q.label: q.required for q in questions.values()} == {"I agree to the privacy notice": True, "Send me job alerts": False}
