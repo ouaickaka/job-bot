@@ -15,10 +15,16 @@ FIT_FLOOR = 0.9
 QUESTIONS: dict = {
     "location_ok": {
         "type": "noul",
-        "instructions": "Can Kaka do this job from Wolverhampton (West Midlands, UK) without relocating, given he is happy to commute or travel within reason for hybrid work?",
+        "instructions": (
+            "Can Kaka do this job from Wolverhampton (West Midlands, UK) without relocating, given he is happy to commute "
+            "or travel within reason for hybrid work, including to London (about 1h15 by train)?"
+        ),
         "criteria": {
-            "true": "Fully remote in the UK, hybrid with occasional travel, or based within commuting distance of the West Midlands",
-            "false": "Requires relocation, frequent on-site presence far from the Midlands, or is outside the UK",
+            "true": (
+                "Fully remote in the UK, hybrid with occasional travel, based within commuting distance of the West Midlands, "
+                "or London-based with up to three office days a week"
+            ),
+            "false": "Requires relocation, full-time on-site presence far from the Midlands (London five days a week counts), or is outside the UK",
         },
     },
     "seniority": {

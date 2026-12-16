@@ -26,7 +26,7 @@ keywords = [
 # A job passes location if it is remote in the UK, or within commuting range of Wolverhampton.
 ok_locations = [
     "remote", "wolverhampton", "birmingham", "west midlands", "solihull", "coventry", "telford", "walsall", "dudley",
-    "stafford", "lichfield", "manchester",
+    "stafford", "lichfield", "manchester", "london",
 ]
 allow_uk_hybrid = true # happy to travel within reason; not relocating
 min_salary_gbp = 60000
