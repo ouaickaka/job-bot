@@ -75,7 +75,8 @@ def search_steps(only: list[str] | None = None) -> list[Step]:
     return [
         ("discover", lambda: search_manager.discover(only)),
         ("screen", lambda: search_manager.screen()),
-        ("resolve", lambda: search_manager.resolve_links()),
+        # resolve (aggregator apply links) is not a daily step: Adzuna and Jooble put the redirect behind a bot wall, so it
+        # resolved 0 of 137 jobs. It stays available as `jobbot resolve`.
         ("ats", lambda: search_manager.tailor()),
         ("pick", lambda: search_manager.pick()),
     ]
