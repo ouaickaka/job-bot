@@ -223,6 +223,18 @@ def _submit(adapter: Any, run: ApplicationRun, job: StoredJob, ctx: _Context, ap
     run.status = "submitted"
 
 
+def _add_later_steps(run: ApplicationRun, adapter: Any) -> None:
+    """Questions a route found on steps after the first (LinkedIn) join the run, with the answers it gave them."""
+    later_questions = list(getattr(adapter, "extra_questions", []) or [])
+    if not later_questions:
+        return
+    later_answers = list(getattr(adapter, "extra_answers", []) or [])
+    got = {answer.question_id for answer in later_answers}
+    run.questions += later_questions
+    run.answers += later_answers
+    run.unresolved += [question for question in later_questions if question.id not in got]
+
+
 def _set_aside(run: ApplicationRun, unfilled: list[FormQuestion]) -> None:
     """Answers the form would not take (a typeahead with no matching option, say): they leave the answers and become blanks,
     so the run is needs_review and its record says which fields a person must complete.
@@ -268,14 +280,10 @@ def _run_one(
         run.cv_path = str(cv) if cv else None
         if hasattr(adapter, "answerer"):  # a route with later steps (LinkedIn) asks for those steps' answers as it reaches them
             adapter.answerer = lambda questions: _answer(job, questions, ctx.decisions, cv)[0]
-        unfilled = list(adapter.fill(run.answers, cv) or [])
-        later_questions = list(getattr(adapter, "extra_questions", []) or [])
-        if later_questions:
-            later_answers = list(getattr(adapter, "extra_answers", []) or [])
-            got = {answer.question_id for answer in later_answers}
-            run.questions += later_questions
-            run.answers += later_answers
-            run.unresolved += [question for question in later_questions if question.id not in got]
+        try:
+            unfilled = list(adapter.fill(run.answers, cv) or [])
+        finally:  # a walk that stopped on a later step still records the questions it reached, and what was answered
+            _add_later_steps(run, adapter)
         if unfilled:
             _set_aside(run, unfilled)
         shot = application_access.screenshot_path(key, FORM_SCREENSHOT)

@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from jobbot.contracts import FormQuestion, JobBotError
+from jobbot.contracts import Answer, FormQuestion, JobBotError
 from jobbot.engines import application_engine, selection_engine
 from jobbot.managers import apply_manager
 from jobbot.resource_access import application_access, raw_store
@@ -483,3 +483,27 @@ def test_a_site_waiting_for_an_emailed_code_is_not_recorded_as_applied(store, mo
     (run,) = run_submit(store, FakeModel(), sleeps, ("reed", "24"))
     assert run.status == "failed" and "security code" in run.error
     assert not store.job_is_applied(("reed", "24"))
+
+
+class _WalkedAndStopped(FakeRoute):
+    """A route like LinkedIn's: it reads later steps, keeps what it asked and answered, then stops on a blank required one."""
+
+    def fill(self, answers, cv_path):
+        self.extra_questions = [
+            FormQuestion("later-1", "Years with Python?", "text", [], True),
+            FormQuestion("later-2", "Are you comfortable working onsite?", "radio", ["Yes", "No"], True),
+        ]
+        self.extra_answers = [Answer("later-1", "2", "bank", 1.0)]
+        raise JobBotError("linkedin: step 3 asks for Are you comfortable working onsite?, with no answer; nothing was sent")
+
+
+def test_a_walk_that_stops_on_a_later_step_still_records_that_steps_questions_and_answers(store, monkeypatch, cv):
+    routes(monkeypatch, _WalkedAndStopped(questions=FORM))
+    add_job(store, "7")
+    (run,) = run_dry(store, FakeModel(), ("reed", "7"))
+    assert run.status == "failed" and "nothing was sent" in run.error
+    assert [q.id for q in run.questions][-2:] == ["later-1", "later-2"]
+    assert [a.question_id for a in run.answers][-1] == "later-1"
+    assert [q.id for q in run.unresolved] == ["later-2"]
+    record = json.loads((config.applications_dir() / "reed-7" / "run.json").read_text())
+    assert [q["id"] for q in record["questions"]][-1] == "later-2"
