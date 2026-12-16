@@ -28,7 +28,10 @@ MAX_RETRIES = 3
 MAX_BACKOFF_SECONDS = 60.0
 DEFAULT_HOST_LIMIT = 4
 # Concurrency cap per host key. LinkedIn is deliberately low: its logged-out search is the most fragile source.
-HOST_LIMITS = {"linkedin": 2, "adzuna": 4, "reed": 4, "jooble": 4, "boards": 8, "openrouter": 8}
+# hn (Algolia's public HN API) and yc (ycombinator.com) are one request at a time and paced by their adapters.
+HOST_LIMITS = {"linkedin": 2, "adzuna": 4, "reed": 4, "jooble": 4, "boards": 8, "openrouter": 8, "hn": 1, "yc": 1}
+# Sent by the adapters of sources that publish a public API or public pages: say who is asking, rather than look like a browser.
+POLITE_USER_AGENT = "jobbot/0.1 (personal job-search script; contact ouaickaka@icloud.com)"
 
 _trust_store_injected = False
 
