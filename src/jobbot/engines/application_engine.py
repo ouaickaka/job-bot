@@ -94,7 +94,7 @@ _CONSENT = re.compile(r"\b(privacy|data protection|personal data|personal inform
 _NOT_CONSENT = re.compile(r"\b(marketing|newsletter|job alerts?|talent (pool|community|network)|future (roles|opportunities|vacancies))\b")
 _RESUME = re.compile(r"\b(resume|cv|curriculum)\b")
 _RIGHT_TO_WORK = re.compile(
-    r"right to work|eligible to work|entitled to work|authori[sz]ed to work|permission to work|"
+    r"right to work|eligible to work|entitled to work|authori[sz]ed to (lawfully |legally )?work|lawfully work|permission to work|"
     r"legally (allowed|permitted|eligible|entitled) to work"
 )
 _SPONSORSHIP = re.compile(r"sponsor\w*|visa sponsor\w*|require (a )?(work )?visa|need (a )?(work )?visa|visa support")
@@ -104,6 +104,9 @@ _YEARS = re.compile(r"\byears?\b")
 _EXPERIENCE = re.compile(r"\b(experience|how many|how long)\b")
 _ABROAD = re.compile(r"\b(united states|usa|u\.s\.?|us|america|h ?1 ?b|green card|canada|eu|european union|australia)\b")
 _LINKEDIN = re.compile(r"\blinkedin\b")
+_APPLIED_COUNTRY = re.compile(r"\bcountry (to which|in which|where) you are applying\b|\bcountry of the (role|job|position)\b")
+# Nationality and citizenship are not in the bank: such a question is never answered, by a rule, Jev or the writer.
+_CITIZENSHIP = re.compile(r"\b(nationalit\w*|citizen\w*)\b")
 
 # Years of experience, by topic. The config keys hold the numbers; these patterns say which words name the topic.
 # A question that names several topics gets the lowest of them, and a question that names a topic the bank marks as not
@@ -117,6 +120,13 @@ _TOPICS = (
     ("aws_docker_terraform_sql", re.compile(r"(?<![a-z0-9])(aws|docker|terraform|sql|postgres\w*)(?![a-z0-9])")),
 )
 _NOT_USED = re.compile(r"(?<![a-z0-9])(azure|kubernetes|k8s|java|c#|\.net|machine learning|ml|model training)(?![a-z0-9])")
+
+
+_HAVE_YOU = re.compile(r"(have you|do you have|did you|are you (experienced|familiar|proficient))\b")
+
+
+def _yes_no(options: list[str]) -> bool:
+    return bool(options) and option_for(options, "Yes", prefix=True) is not None and option_for(options, "No", prefix=True) is not None
 
 
 def _norm(text: str) -> str:
@@ -208,22 +218,33 @@ def _bank_answer(question: FormQuestion, bank: dict[str, Any]) -> tuple[str, boo
     if kind in CHOICE_KINDS:
         # The bank's work answers are for the UK. A question about another country (the US, an H-1B visa) gets the truthful
         # answer for that country: not authorised there, so sponsorship would be needed.
-        abroad = bool(_ABROAD.search(label)) and not re.search(r"\b(uk|united kingdom|britain|england)\b", label)
+        # A question that says it is about the country the job is in ("...in the country to which you are applying") is about
+        # the UK for every job here, even when it lists US visas as examples: the bank answers it, as for any UK question.
+        abroad = (
+            bool(_ABROAD.search(label))
+            and not re.search(r"\b(uk|united kingdom|britain|england)\b", label)
+            and not _APPLIED_COUNTRY.search(label)
+        )
         if _RIGHT_TO_WORK.search(label):
             return ("No" if abroad else answers["right_to_work_uk"]), True
         if _SPONSORSHIP.search(label):
             return ("Yes" if abroad else answers["needs_sponsorship"]), True
         if re.search(r"\brelocat\w*", label):
             return answers["willing_to_relocate"], True
-        if re.search(r"\btravel\w*", label):
+        if re.search(r"\b(travel\w*|commut\w*)", label):  # willing to travel covers commuting to the job's location
             return answers["willing_to_travel"], True
     if kind in ("text", "select", "radio") and re.search(r"\bnotice\b", label):
         return answers["notice_period"], False
     if kind in TEXT_KINDS and _SALARY.search(label) and not _NOT_A_SALARY_FIGURE.search(label):
         return str(answers["salary_expectation_gbp"]), False
+    if kind in CHOICE_KINDS and _yes_no(question.options) and _HAVE_YOU.match(label) and _NOT_USED.search(label):
+        if not any(pattern.search(label) for _key, pattern in _TOPICS):
+            return "No", True  # the bank marks this topic as not used (Azure, Kubernetes, ML model training, ...): never claimed
     if kind in (*TEXT_KINDS, *CHOICE_KINDS):
         years = _years(label, answers["years"])
         if years is not None:
+            if kind in CHOICE_KINDS and _yes_no(question.options):
+                return ("Yes" if int(years) > 0 else "No"), True  # "How many years with X?" asked as yes/no: any experience is yes
             return years, False
     return None
 
@@ -245,7 +266,7 @@ def _location_answer(question: FormQuestion) -> Answer | None:
     """The bank's place of work for a location question. A choice takes the first preferred option the form offers; a
     typeahead (a select with no options until typed in) and free text take the full place. None when a
     choice offers none of the preferred places: the rules below decide, so nothing is guessed here."""
-    if question.kind in CHOICE_KINDS and question.options:
+    if (question.kind in CHOICE_KINDS or question.kind == "checkbox") and question.options:
         names = [_norm(option) for option in question.options]
         for pattern in LOCATION_PREFERENCES:
             for option, name in zip(question.options, names, strict=True):
@@ -274,10 +295,14 @@ def _answer_one(question: FormQuestion, bank: dict[str, Any], cv_path: str | Non
         if cv_path and _RESUME.search(named) and not _OTHER_DOCUMENT.search(label):
             return Answer(question.id, str(cv_path), "cv", BANK_CONFIDENCE)
         return None
+    if _CITIZENSHIP.search(label):
+        return None
     if question.kind == "checkbox":
         if question.options and re.search(r"\blanguages?\b", label) and bank["profile"].get("languages"):
             option = option_for(question.options, bank["profile"]["languages"], prefix=True)
             return Answer(question.id, option, "bank", BANK_CONFIDENCE) if option else None
+        if question.options and _LOCATION.search(label) and not _NOT_THIS_LOCATION.search(label):
+            return _location_answer(question)  # a list of places to tick: the bank's place of work, else a person's choice
         return _consent(question)
     # Equal opportunity is decided before anything else reads the question: a decline option or blank, never a guess and never
     # a model. A text or essay box for one of these is left blank too.

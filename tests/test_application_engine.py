@@ -403,3 +403,62 @@ def test_a_driving_licence_question_is_answered_yes():
     assert value_of(q("d", "Do you hold a full UK driving licence?", "radio", yn, True)) == "Yes"
     answer, _, _, _ = resolve_one(q("e", "Do you own a car?", "radio", yn, True))
     assert answer is None or answer.source != "bank"  # driving is known; owning a car is not
+
+
+# --- questions seen on later LinkedIn Easy Apply steps ---------------------------------------------------
+
+
+def test_a_years_question_asked_as_yes_no_is_yes_for_a_topic_with_experience_and_no_for_one_without():
+    yn = ["Yes", "No"]
+    assert value_of(q("a", "How many years of work experience do you have with Agentic AI Development?", "radio", yn, True)) == "Yes"
+    assert value_of(q("b", "How many years of work experience do you have with Kubernetes?", "radio", yn, True)) == "No"
+    assert (
+        value_of(q("c", "How many years of work experience do you have with Python?", "text", [], True)) == "2"
+    )  # a number box: unchanged
+
+
+def test_a_yes_no_question_about_a_topic_the_bank_marks_not_used_is_no_and_other_topics_are_left_to_jev():
+    yn = ["Yes", "No"]
+    ml = "Have you personally built and evaluated machine learning models using real-world data?"
+    assert value_of(q("a", ml, "radio", yn, True)) == "No"
+    assert value_of(q("b", "Do you have experience with Azure DevOps?", "radio", yn, True)) == "No"
+    _, _, needs_jev, _ = resolve_one(q("c", "Have you directly managed and coached engineers?", "radio", yn, True))
+    assert needs_jev  # not a bank topic: Jev decides from the evidence, as before
+
+
+def test_a_question_about_the_applied_for_country_is_answered_for_the_uk_even_when_it_lists_us_visas():
+    yn = ["Yes", "No"]
+    label = (
+        "Do you now, or will you in the future, require employment visa sponsorship or support (e.g., H-1B, O-1, TN, etc. in the "
+        "US or relevant work visa outside of the US) to work lawfully for Roku in the country to which you are applying?"
+    )
+    assert value_of(q("a", label, "radio", yn, True)) == "No"
+    assert (
+        value_of(q("b", "Are you authorized to lawfully work for Roku in the country to which you are applying?", "radio", yn, True))
+        == "Yes"
+    )
+
+
+def test_commuting_to_the_jobs_location_follows_the_willingness_to_travel():
+    assert value_of(q("a", "Are you comfortable commuting to this job's location?", "radio", ["Yes", "No"], True)) == "Yes"
+
+
+def test_nationality_and_citizenship_are_never_answered_by_a_rule_a_model_or_the_writer():
+    yn = ["Yes", "No"]
+    for question in (
+        q("a", "Are you a British or Irish citizen?", "radio", yn, True),
+        q("b", "Please tell us your nationality?", "text"),
+        q("c", "Citizenship", "select", ["British", "Irish", "Other"], True),
+        q("d", "What is your nationality and why does it matter to you?", "textarea"),
+    ):
+        answer, unresolved, needs_jev, needs_writer = resolve_one(question)
+        assert answer is None and unresolved and not needs_jev and not needs_writer, question.label
+
+
+def test_a_tick_list_of_places_takes_the_bank_place_and_a_tick_list_of_anything_else_is_left_to_a_person():
+    places = ["USA", "United Kingdom", "Serbia", "Other"]
+    assert value_of(q("a", "Where are you located?", "checkbox", places, True)) == "United Kingdom"
+    answer, unresolved, needs_jev, needs_writer = resolve_one(
+        q("b", "Select all examples of AI automation you have used:", "checkbox", ["Content creation", "Data analysis"], True)
+    )
+    assert answer is None and unresolved and not needs_jev and not needs_writer
