@@ -205,8 +205,8 @@ in-process: a 2025-11-25 client for the handshake paths and a 2026-07-28 client 
 - MCP wiring of `rebuild` (the shared steps exist; see docs/architecture.md).
 - File uploads: a documented, disabled contract only (see docs/mcp-usage.md). No tool accepts uploads yet.
 - Tasks that survive a restart (runs live in memory for one hour).
-- LinkedIn Easy Apply questions on steps after the first: the apply manager reads questions once, so a later-step question is
-  answered only when the run already has its answer (see docs/architecture.md). Greenhouse's public boards API is not used.
+- Greenhouse's public boards API is not used for a pre-read of the form.
+
 
 ## License
 

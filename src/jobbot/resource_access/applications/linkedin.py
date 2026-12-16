@@ -4,9 +4,9 @@ The owner signs in once with `jobbot apply --login linkedin`. An apply run then 
 walks the modal. Each step is read, and every answer whose question id is on that step is filled in. The walk moves on with
 'Next' or 'Review' and stops at the step with 'Submit application', which is only clicked by submit().
 
-Limit: the apply manager reads the questions once, on the first step. A question on a later step can be answered only when
-the run already has an answer for its id. A required one without an answer stops the run before the submit step, so nothing
-is sent. The manager would need a read-answer-fill loop to answer later steps from the engine (see docs/architecture.md).
+Later steps: when the walk reaches a step, its questions are read, handed to the manager's `answerer` (the same bank, rules and
+models as step one) and filled, and both are kept in `extra_questions` and `extra_answers` so the run record lists them. A
+required question with no answer stops the run before the submit step, naming the question, so nothing is sent.
 """
 
 from __future__ import annotations
