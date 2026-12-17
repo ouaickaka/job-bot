@@ -179,6 +179,13 @@ def _years(label: str, years: dict[str, int]) -> str | None:
     return str(min(values)) if values else None
 
 
+_ONSITE = re.compile(r"\b(on.?site|in.?office|office.?based|in.?person|from (the|our) office)\b")
+_PRODUCTION = re.compile(
+    r"\b(live production|into production|in production|production (rollout|deployment|environment|launch)|"
+    r"beyond (a )?(poc|proof.of.concept|prototype)|post.?launch|customer deployment|client deployment)\b"
+)
+
+
 def _bank_answer(question: FormQuestion, bank: dict[str, Any]) -> tuple[str, bool] | None:
     """(value, prefix) from the truthful bank for this question, or None. prefix is True for yes/no values."""
     label = _norm(question.label)
@@ -233,6 +240,12 @@ def _bank_answer(question: FormQuestion, bank: dict[str, Any]) -> tuple[str, boo
             return answers["willing_to_relocate"], True
         if re.search(r"\b(travel\w*|commut\w*)", label):  # willing to travel covers commuting to the job's location
             return answers["willing_to_travel"], True
+        if answers.get("onsite_ok") and _yes_no(question.options) and _ONSITE.search(label):
+            return answers["onsite_ok"], True  # hybrid office work is fine (London up to three days a week)
+        if answers.get("production_deployment") and _yes_no(question.options) and _PRODUCTION.search(label):
+            # Owner's call (17 Dec 2026): the group's departments are his enterprise customers; he shipped production AI
+            # systems for them and supported them after launch, so FDE screeners about live deployments are answered Yes.
+            return answers["production_deployment"], True
     if kind in ("text", "select", "radio") and re.search(r"\bnotice\b", label):
         return answers["notice_period"], False
     if kind in TEXT_KINDS and _SALARY.search(label) and not _NOT_A_SALARY_FIGURE.search(label):

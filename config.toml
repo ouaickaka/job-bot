@@ -67,6 +67,8 @@ willing_to_relocate = "No"
 salary_expectation_gbp = 85000
 driving_licence = "Yes"  # holds a full driving licence and can drive
 ai_notetaker_consent = "Yes"  # interviews may be recorded or transcribed by an AI notetaker
+onsite_ok = "Yes"  # comfortable with hybrid office work (London up to three days a week)
+production_deployment = "Yes"  # has taken AI systems into live production for internal enterprise customers and supported them after launch
 
 [answers.years]
 ai_llm_agentic = 2

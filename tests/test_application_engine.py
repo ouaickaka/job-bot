@@ -443,6 +443,15 @@ def test_commuting_to_the_jobs_location_follows_the_willingness_to_travel():
     assert value_of(q("a", "Are you comfortable commuting to this job's location?", "radio", ["Yes", "No"], True)) == "Yes"
 
 
+def test_onsite_and_fde_production_screeners_follow_the_bank():
+    yn = ["Yes", "No"]
+    assert value_of(q("a", "Are you comfortable working in an onsite setting?", "radio", yn, True)) == "Yes"
+    live = "Have you personally taken an LLM, RAG or AI agent system into live production for an enterprise client, beyond a proof of concept?"
+    owned = "Have you owned a customer deployment through production rollout and post-launch support?"
+    assert value_of(q("b", live, "radio", yn, True)) == "Yes"
+    assert value_of(q("c", owned, "radio", yn, True)) == "Yes"
+
+
 def test_nationality_and_citizenship_are_never_answered_by_a_rule_a_model_or_the_writer():
     yn = ["Yes", "No"]
     for question in (
